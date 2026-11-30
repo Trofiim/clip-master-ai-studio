@@ -18,24 +18,35 @@ async function getTranscript(id: string): Promise<string> {
   });
   if (!watch.ok) throw new Error('YouTube не отдал страницу видео.');
   const html = await watch.text();
-  const marker = 'captionTracks';
-  const at = html.indexOf(marker);
-  if (at < 0) throw new Error('Не найдены субтитры. Видео может не иметь субтитров или YouTube ограничил доступ.');
-  const start = html.lastIndexOf('{', at);
-  let parsed: any = null;
-  // Find the player response JSON using the known page marker and a bounded parse attempt.
-  const playerMatch = html.match(/ytInitialPlayerResponse\s*=\s*(\{.*?\})\s*;\s*var/s);
-  if (playerMatch) { try { parsed = JSON.parse(playerMatch[1]); } catch {} }
-  if (!parsed) {
-    const captionAt = html.indexOf('"captionTracks"');
-    const tracksAt = html.indexOf('[', captionAt);
-    let depth = 0, end = -1, inString = false, escape = false;
-    for (let i=tracksAt; i<html.length; i++) { const c=html[i]; if(inString){if(escape)escape=false;else if(c==='\\')escape=true;else if(c==='"')inString=false;continue;} if(c==='"')inString=true; else if(c==='[')depth++; else if(c===']'){depth--;if(depth===0){end=i;break;}} }
-    if(end>0){try{const tracks=JSON.parse(html.slice(tracksAt,end+1));parsed={captions:{playerCaptionsTracklistRenderer:{captionTracks:tracks}}};}catch{}}
+  // Extract only the captionTracks JSON array. This avoids relying on a page-wide
+  // regular expression and works with TypeScript targets older than ES2018 too.
+  const captionAt = html.indexOf('"captionTracks"');
+  if (captionAt < 0) throw new Error('Не найдены субтитры. Видео может не иметь субтитров или YouTube ограничил доступ.');
+  const tracksAt = html.indexOf('[', captionAt);
+  if (tracksAt < 0) throw new Error('Не удалось найти список субтитров.');
+  let depth = 0, end = -1, inString = false, escape = false;
+  for (let i = tracksAt; i < html.length; i++) {
+    const c = html[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (c === '\\') escape = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === '[') depth++;
+    else if (c === ']') {
+      depth--;
+      if (depth === 0) { end = i; break; }
+    }
   }
-  const tracks = parsed?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-  if (!tracks?.length) throw new Error('Не удалось прочитать список субтитров.');
-  const track = tracks.find((t:any)=>t.languageCode?.startsWith('ru')) || tracks.find((t:any)=>t.languageCode?.startsWith('en')) || tracks[0];
+  if (end < 0) throw new Error('Список субтитров на странице YouTube повреждён или неполный.');
+  let tracks: any[];
+  try { tracks = JSON.parse(html.slice(tracksAt, end + 1)); }
+  catch { throw new Error('Не удалось разобрать список субтитров YouTube.'); }
+  const captionTracks = tracks;
+  if (!captionTracks.length) throw new Error('Не удалось прочитать список субтитров.');
+  const track = captionTracks.find((t:any)=>t.languageCode?.startsWith('ru')) || captionTracks.find((t:any)=>t.languageCode?.startsWith('en')) || captionTracks[0];
   const captionUrl = new URL(track.baseUrl);
   captionUrl.searchParams.set('fmt','json3');
   const captions = await fetch(captionUrl.toString(), {cache:'no-store'});

@@ -1,11 +1,20 @@
-# ClipMaster AI Studio — first AI analysis stage
+# ClipMaster AI Studio — исправленная сборка
 
-This version adds a server-side YouTube captions attempt and OpenAI transcript analysis. It is not a video downloader/editor and its proposed timestamps are approximate (estimated from transcript length, not synchronized to the video).
+В этой версии исправлена ошибка TypeScript в `app/api/analyze/route.ts`: извлечение списка субтитров больше не использует регулярное выражение с флагом `/s`.
 
-## Required Vercel environment variable
-- `OPENAI_API_KEY` — add in Vercel Project Settings → Environment Variables, for Production and Preview.
-- Optional `OPENAI_MODEL` (defaults to `gpt-4o-mini`).
+Next.js обновлён до `15.5.29` — исправленного релиза ветки 15.5 с исправлениями безопасности.
 
-After adding variables, redeploy. The API key must never be placed in frontend code or committed to GitHub.
+## Установка на GitHub
+1. Распакуйте архив.
+2. Загрузите содержимое архива в корень репозитория `clip-master-ai-studio`.
+3. Подтвердите замену совпадающих файлов и сделайте Commit changes.
+4. В Vercel проверьте, что `OPENAI_API_KEY` задан для Production. Для Preview можно добавить его отдельно, если нужны preview-деплои.
+5. После коммита Vercel автоматически запустит сборку.
 
-This route only analyzes transcript text from videos whose caption tracks can be accessed. YouTube may block requests or captions may be unavailable; this is handled as an error. Follow YouTube terms and use content you are authorized to process.
+## Ограничения текущего AI-анализа
+- Обрабатывается публичное YouTube-видео, если YouTube отдаёт страницу и список субтитров серверному запросу.
+- Выбор фрагментов делается по тексту субтитров.
+- Таймкоды остаются приблизительными: это не покадровый анализ видео и не точная синхронизация по временным меткам.
+- Реальная загрузка исходного видеопотока, видеомонтаж, субтитры в кадре и автоматическая публикация в этой версии ещё не реализованы.
+
+`OPENAI_API_KEY` храните только в Vercel Environment Variables. Не публикуйте его в GitHub и не отправляйте в чаты.
