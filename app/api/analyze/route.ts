@@ -1,0 +1,2 @@
+import { NextResponse } from 'next/server';
+export async function POST(req: Request){try{const body=await req.json();if(!body?.url||!/(youtube\.com|youtu\.be)/i.test(body.url))return NextResponse.json({message:'Нужна корректная ссылка YouTube.'},{status:400});return NextResponse.json({message:'Ссылка и настройки получены. Реальный AI-анализ и обработчик видео ещё не подключены. Это следующий этап.'},{status:202});}catch{return NextResponse.json({message:'Не удалось прочитать запрос.'},{status:400});}}
