@@ -303,7 +303,91 @@ async function fetchViaWatchPage(videoId: string): Promise<{ player: any; source
   return null;
 }
 
+async function fetchSupadataTranscript(videoId: string): Promise<TranscriptResult> {
+  const apiKey = process.env.SUPADATA_API_KEY;
+  if (!apiKey) throw new Error('Не настроен SUPADATA_API_KEY. Добавьте ключ Supadata в Environment Variables того же проекта Vercel, где открыт сайт.');
+
+  const videoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  const mode = process.env.SUPADATA_MODE === 'auto' ? 'auto' : 'native';
+  const endpoint = new URL('https://api.supadata.ai/v1/transcript');
+  endpoint.searchParams.set('url', videoUrl);
+  endpoint.searchParams.set('mode', mode);
+  endpoint.searchParams.set('lang', 'ru');
+
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(endpoint.toString(), {
+      headers: { 'x-api-key': apiKey, 'Accept': 'application/json' },
+    }, 18000);
+  } catch {
+    throw new Error('Сервис получения субтитров Supadata не ответил вовремя. Повторите попытку позже.');
+  }
+
+  let payload: any = null;
+  try { payload = await response.json(); } catch { /* handled below */ }
+
+  if (response.status === 202 && typeof payload?.jobId === 'string') {
+    const jobId = payload.jobId;
+    let completed: any = null;
+    const pollDeadline = Date.now() + 12000;
+    while (Date.now() < pollDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      let jobResponse: Response;
+      try {
+        jobResponse = await fetchWithTimeout(`https://api.supadata.ai/v1/transcript/${encodeURIComponent(jobId)}`, {
+          headers: { 'x-api-key': apiKey, 'Accept': 'application/json' },
+        }, 3000);
+      } catch {
+        continue;
+      }
+      let job: any = null;
+      try { job = await jobResponse.json(); } catch { continue; }
+      if (job?.status === 'completed') { completed = job; break; }
+      if (job?.status === 'failed') throw new Error(`Supadata не смог получить субтитры: ${String(job.error || 'ошибка обработки').slice(0, 240)}`);
+    }
+    if (!completed) throw new Error('Supadata начал обработку субтитров, но она заняла больше времени, чем ожидалось. Повторите попытку через минуту.');
+    payload = completed?.result ?? completed;
+    response = new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  if (response.status === 206) {
+    throw new Error(mode === 'native'
+      ? 'Supadata не нашёл готовую дорожку субтитров для этого видео. Можно включить режим авторасшифровки через SUPADATA_MODE=auto; он расходует дополнительные кредиты.'
+      : 'Supadata не смог получить речь из этого видео.');
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) throw new Error('Supadata отклонил API-ключ. Проверьте SUPADATA_API_KEY в Environment Variables Vercel.');
+    if (response.status === 429) throw new Error('Исчерпан лимит запросов Supadata или превышена частота запросов. Проверьте баланс и лимиты аккаунта Supadata.');
+    throw new Error(`Ошибка Supadata (${response.status}): ${String(payload?.message || payload?.error || 'не удалось получить субтитры').slice(0, 240)}`);
+  }
+
+  const raw = Array.isArray(payload?.content) ? payload.content : [];
+  const segments: TranscriptSegment[] = raw.map((item: any) => ({
+    text: cleanCaptionText(String(item?.text || '')),
+    start_seconds: Math.max(0, Number(item?.offset || 0) / 1000),
+    duration_seconds: Math.max(0, Number(item?.duration || 0) / 1000),
+  })).filter((item: TranscriptSegment) => item.text.length > 0);
+
+  if (!segments.length) {
+    const text = typeof payload?.content === 'string' ? cleanCaptionText(payload.content) : '';
+    if (!text) throw new Error('Supadata вернул пустую дорожку субтитров.');
+    throw new Error('Supadata вернул текст без временных отметок. Для точного выбора фрагментов нужны сегменты с таймкодами.');
+  }
+
+  const language = String(payload?.lang || 'unknown');
+  return {
+    text: segments.map((segment) => segment.text).join(' '),
+    segments,
+    language,
+    kind: 'manual',
+    source: 'Supadata',
+  };
+}
+
 async function getTranscript(videoId: string): Promise<TranscriptResult> {
+  // Supadata is the preferred hosted transcript provider. It avoids relying on
+  // direct YouTube requests from Vercel data-center IP addresses.
+  if (process.env.SUPADATA_API_KEY) return fetchSupadataTranscript(videoId);
   const playerResult = await fetchViaInnerTube(videoId) || await fetchViaWatchPage(videoId);
   if (!playerResult) {
     throw new Error('YouTube не передал серверу список дорожек субтитров. Субтитры могут быть видны в браузере, но YouTube иногда ограничивает автоматические запросы с серверов Vercel. Нужен отдельный канал получения субтитров или разрешённый прокси.');
@@ -341,7 +425,10 @@ export async function POST(req: Request) {
     const id = extractVideoId(url);
     if (!id) return NextResponse.json({ message: 'Введите корректную ссылку YouTube.' }, { status: 400 });
     if (!process.env.OPENAI_API_KEY) {
-      return NextResponse.json({ message: 'На сервере не настроен OPENAI_API_KEY. Добавьте ключ в Environment Variables Vercel.' }, { status: 503 });
+      return NextResponse.json({ message: 'На сервере не настроен OPENAI_API_KEY. Добавьте ключ OpenAI в Environment Variables Vercel.' }, { status: 503 });
+    }
+    if (!process.env.SUPADATA_API_KEY) {
+      return NextResponse.json({ message: 'Для надёжного получения субтитров нужен SUPADATA_API_KEY. Добавьте ключ Supadata в Environment Variables того же проекта Vercel.' }, { status: 503 });
     }
 
     let transcript: TranscriptResult;
@@ -401,7 +488,7 @@ ${timestampedTranscript}`;
     })).filter((clip: any) => clip.end_seconds > clip.start_seconds) : [];
 
     return NextResponse.json({
-      message: `Субтитры получены (${transcript.language}, ${transcript.kind === 'asr' ? 'автоматические' : 'загруженные'}). AI выбрал ${clips.length} моментов. Таймкоды взяты из временных отметок субтитров и требуют быстрой проверки перед монтажом.`,
+      message: `Субтитры получены через ${transcript.source} (${transcript.language}). AI выбрал ${clips.length} моментов. Таймкоды взяты из временных отметок субтитров и требуют проверки перед монтажом.`,
       videoId: id,
       clips,
       transcriptLength: transcript.text.length,
