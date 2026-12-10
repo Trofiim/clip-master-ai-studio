@@ -21,6 +21,7 @@ type Job = {
   requested_clip_count: number;
   aspect_ratio: string;
   created_at: string;
+  source_storage_path?: string | null;
   clips?: Clip[];
 };
 
@@ -92,7 +93,7 @@ export default function Home() {
 
   useEffect(() => { void refreshJobs(accessToken); }, [accessToken]);
 
-  const hasPendingJobs = jobs.some((job) => job.status === 'analyzing');
+  const hasPendingJobs = jobs.some((job) => ['analyzing','processing'].includes(job.status));
   useEffect(() => {
     if (!accessToken || !hasPendingJobs) return;
     const timer = window.setInterval(() => { void refreshJobs(accessToken); }, 5000);
@@ -124,6 +125,32 @@ export default function Home() {
     catch (error:any) { setAuthMessage(error?.message || 'Не удалось выйти.'); }
   }
 
+  async function uploadSource(job: Job, file?: File) {
+    if (!session || !file) return;
+    if (!file.type.startsWith('video/')) { setAuthMessage('Выберите видеофайл.'); return; }
+    if (file.size > 50 * 1024 * 1024) { setAuthMessage('Файл больше текущего лимита хранилища 50 МБ.'); return; }
+    setAuthMessage('Загружаем исходное видео в приватное облако…');
+    try {
+      const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+      const path = session.user.id + '/' + job.id + '/source.' + ext;
+      const client = getSupabaseBrowserClient();
+      const { error: uploadError } = await client.storage.from('clipmaster-media').upload(path, file, { upsert: true, contentType: file.type });
+      if (uploadError) throw uploadError;
+      const { error: updateError } = await client.from('video_jobs').update({ source_storage_path: path }).eq('id', job.id).eq('user_id', session.user.id);
+      if (updateError) throw updateError;
+      setAuthMessage('Исходник сохранён в приватном облаке.');
+      await refreshJobs(session.access_token);
+    } catch (error: any) { setAuthMessage(error?.message || 'Не удалось загрузить исходник.'); }
+  }
+  async function renderJob(job: Job) {
+    if (!session) return;
+    setAuthMessage('Отправляем задание облачному FFmpeg…');
+    try {
+      const response = await fetch('/api/render', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ jobId: job.id }) });
+      const data = await response.json(); setAuthMessage(data.message || 'Запрос на монтаж отправлен.');
+      await refreshJobs(session.access_token);
+    } catch { setAuthMessage('Не удалось связаться с облачным рендерером.'); }
+  }
   async function start() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!url.trim()) { setStatus('Вставьте ссылку на видео.'); return; }
@@ -197,6 +224,13 @@ export default function Home() {
         <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{statusLabel[job.status] || job.status}</span></div>
         <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходное видео на YouTube ↗</a>
         <small>{new Date(job.created_at).toLocaleString()}</small>
+        {job.status === 'awaiting_source' && <div className="source-actions">
+          <label className="source-file">Выбрать исходный видеофайл
+            <input type="file" accept="video/*" onChange={e => { void uploadSource(job, e.target.files?.[0]); e.currentTarget.value = ''; }} />
+          </label>
+          {job.source_storage_path && <button className="render-button" onClick={() => void renderJob(job)}>Создать MP4 в облаке</button>}
+        </div>}
+        {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
         {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>)}
       </article>)}
     </section>

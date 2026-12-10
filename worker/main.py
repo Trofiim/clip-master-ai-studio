@@ -1,0 +1,70 @@
+import os,tempfile,subprocess
+from pathlib import Path
+import requests
+from fastapi import FastAPI,Header,HTTPException,BackgroundTasks
+from pydantic import BaseModel
+SUPABASE_URL=os.environ.get("SUPABASE_URL","").rstrip("/")
+SERVICE_KEY=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
+WORKER_SECRET=os.environ.get("RENDER_WORKER_SECRET","")
+BUCKET="clipmaster-media"
+app=FastAPI(title="ClipMaster FFmpeg Worker")
+class RenderRequest(BaseModel): job_id:str
+def headers(extra=None):
+ if not SUPABASE_URL or not SERVICE_KEY: raise RuntimeError("Supabase credentials missing")
+ h={"apikey":SERVICE_KEY,"Authorization":f"Bearer {SERVICE_KEY}"}
+ if extra:h.update(extra)
+ return h
+def get(path):
+ r=requests.get(f"{SUPABASE_URL}/rest/v1/{path}",headers=headers(),timeout=30);r.raise_for_status();return r.json()
+def patch(path,payload):
+ r=requests.patch(f"{SUPABASE_URL}/rest/v1/{path}",headers=headers({"Content-Type":"application/json","Prefer":"return=minimal"}),json=payload,timeout=30);r.raise_for_status()
+def download(path,dest):
+ with requests.get(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{path}",headers=headers(),stream=True,timeout=120) as r:
+  r.raise_for_status()
+  with open(dest,"wb") as out:
+   for chunk in r.iter_content(1024*1024):
+    if chunk:out.write(chunk)
+def upload(path,source):
+ with open(source,"rb") as data:
+  r=requests.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{path}",headers=headers({"Content-Type":"video/mp4","x-upsert":"true"}),data=data,timeout=300)
+ r.raise_for_status()
+def video_filter(ratio):
+ if ratio=="9:16":return "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2"
+ if ratio=="1:1":return "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2"
+ return "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2"
+@app.get("/health")
+def health():return {"ok":True,"service":"clipmaster-ffmpeg-worker"}
+def run_render(job_id):
+ try:
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path")
+  if not jobs:return
+  job=jobs[0];src=job.get("source_storage_path")
+  if job.get("status")!="processing" or not src or not src.startswith(job["user_id"]+"/"):
+   patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл не найден или недоступен."});return
+  clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds&order=clip_index.asc")
+  if not clips:
+   patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
+  with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
+   root=Path(tmp);source=root/("source"+(Path(src).suffix or ".mp4"));download(src,source);ready=0
+   for clip in clips:
+    if clip.get("user_id")!=job["user_id"]:continue
+    start=max(0,float(clip["start_seconds"]));duration=float(clip["end_seconds"])-start
+    if duration<=0 or duration>240:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
+    out=root/(clip["id"]+".mp4")
+    cmd=["ffmpeg","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",video_filter(job.get("aspect_ratio","9:16")),"-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
+    result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
+    if result.returncode or not out.exists() or out.stat().st_size==0:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
+    path=f"{job['user_id']}/{job_id}/{clip['id']}.mp4";upload(path,out)
+    patch(f"clips?id=eq.{clip['id']}",{"status":"ready","storage_path":path});ready+=1
+  patch(f"video_jobs?id=eq.{job_id}",{"status":"ready" if ready else "failed","error_message":None if ready else "FFmpeg не смог создать клипы."})
+ except Exception as exc:
+  try:patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
+  except Exception:pass
+@app.post("/render")
+def render(payload:RenderRequest,background_tasks:BackgroundTasks,x_worker_secret:str=Header(default="")):
+ if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET:raise HTTPException(status_code=401,detail="Unauthorized")
+ jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status")
+ if not jobs:raise HTTPException(status_code=404,detail="Job not found")
+ if jobs[0].get("status")!="processing":raise HTTPException(status_code=409,detail="Job is not queued")
+ background_tasks.add_task(run_render,payload.job_id)
+ return {"job_id":payload.job_id,"status":"accepted"}

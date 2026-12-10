@@ -62,7 +62,7 @@ export async function GET(req: Request) {
   const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError || !authData.user) return NextResponse.json({ message: 'Сессия истекла. Войдите снова.' }, { status: 401 });
 
-  const selectQuery = 'id,user_id,source_url,source_video_id,status,requested_clip_count,target_duration_seconds,aspect_ratio,style,transcript_language,transcript_source,error_message,metadata,created_at,clips(id,clip_index,title,hook,reason,start_seconds,end_seconds,status)';
+  const selectQuery = 'id,user_id,source_url,source_video_id,status,source_storage_path,requested_clip_count,target_duration_seconds,aspect_ratio,style,transcript_language,transcript_source,error_message,metadata,created_at,clips(id,clip_index,title,hook,reason,start_seconds,end_seconds,status)';
   const { data: initialJobs, error: initialError } = await supabase
     .from('video_jobs')
     .select(selectQuery)

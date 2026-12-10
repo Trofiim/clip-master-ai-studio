@@ -1,0 +1,22 @@
+import {NextResponse} from 'next/server';
+import {createClient} from '@supabase/supabase-js';
+export const runtime='nodejs';export const maxDuration=30;
+export async function POST(req:Request){
+ try{
+ const authz=req.headers.get('authorization')||'';const token=authz.startsWith('Bearer ')?authz.slice(7).trim():'';
+ if(!token)return NextResponse.json({message:'Войдите в аккаунт.'},{status:401});
+ const url=process.env.NEXT_PUBLIC_SUPABASE_URL||process.env.SUPABASE_URL;const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+ if(!url||!key)return NextResponse.json({message:'Supabase не настроен.'},{status:503});
+ const sb=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{headers:{Authorization:'Bearer '+token}}});
+ const {data:auth,error:ae}=await sb.auth.getUser(token);if(ae||!auth.user)return NextResponse.json({message:'Сессия истекла.'},{status:401});
+ const body=await req.json();const id=String(body?.jobId||'');if(!/^[0-9a-f-]{36}$/i.test(id))return NextResponse.json({message:'Некорректный ID.'},{status:400});
+ const {data:job,error}=await sb.from('video_jobs').select('id,user_id,status,source_storage_path').eq('id',id).eq('user_id',auth.user.id).single();
+ if(error||!job)return NextResponse.json({message:'Задание не найдено.'},{status:404});
+ if(!job.source_storage_path||!job.source_storage_path.startsWith(auth.user.id+'/'))return NextResponse.json({message:'Сначала загрузите исходный видеофайл.'},{status:400});
+ if(!['awaiting_source','failed'].includes(job.status))return NextResponse.json({message:'Задание нельзя отправить на монтаж в текущем статусе.'},{status:409});
+ const worker=process.env.RENDER_WORKER_URL,secret=process.env.RENDER_WORKER_SECRET;if(!worker||!secret)return NextResponse.json({message:'FFmpeg-воркер ещё не развёрнут. Нужен запуск сервиса из папки worker и настройка RENDER_WORKER_URL и RENDER_WORKER_SECRET в Vercel.'},{status:503});
+ const {error:ue}=await sb.from('video_jobs').update({status:'processing',error_message:null}).eq('id',id).eq('user_id',auth.user.id);if(ue)return NextResponse.json({message:'Не удалось поставить задание в очередь.'},{status:500});
+ try{const response=await fetch(worker.replace(/\/$/,'')+'/render',{method:'POST',headers:{'Content-Type':'application/json','X-Worker-Secret':secret},body:JSON.stringify({job_id:id}),signal:AbortSignal.timeout(20000)});if(!response.ok)throw new Error('worker rejected');return NextResponse.json({message:'Задание принято облачным FFmpeg. Статус обновится в истории.',jobId:id,status:'processing'},{status:202});}
+ catch{await sb.from('video_jobs').update({status:'awaiting_source'}).eq('id',id).eq('user_id',auth.user.id);return NextResponse.json({message:'Не удалось связаться с FFmpeg-воркером.'},{status:503});}
+ }catch(e){console.error(e);return NextResponse.json({message:'Ошибка запуска облачного монтажа.'},{status:500});}
+}
