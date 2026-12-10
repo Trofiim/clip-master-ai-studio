@@ -1,6 +1,7 @@
 import os,tempfile,subprocess,json
 from pathlib import Path
 import requests
+import gdown
 from fastapi import FastAPI,Header,HTTPException,BackgroundTasks
 from pydantic import BaseModel
 SUPABASE_URL=os.environ.get("SUPABASE_URL","").rstrip("/")
@@ -58,16 +59,22 @@ def video_filter(ratio):
 def health():return {"ok":True,"service":"clipmaster-ffmpeg-worker"}
 def run_render(job_id):
  try:
-  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path")
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id")
   if not jobs:return
-  job=jobs[0];src=job.get("source_storage_path")
-  if job.get("status")!="processing" or not src or not src.startswith(job["user_id"]+"/"):
+  job=jobs[0];src=job.get("source_storage_path");drive_id=job.get("source_drive_file_id")
+  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128)):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл не найден или недоступен."});return
   clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds&order=clip_index.asc")
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
-   root=Path(tmp);source=root/("source"+(Path(src).suffix or ".mp4"));download_source(src,source);ready=0
+   root=Path(tmp);source=root/"source.mp4"
+   if drive_id:
+    downloaded=gdown.download(id=drive_id,output=str(source),quiet=True,fuzzy=True)
+    if not downloaded or not source.exists() or source.stat().st_size==0: raise RuntimeError("Не удалось получить видео из Google Drive. Проверьте доступ «Все, у кого есть ссылка — Читатель».")
+    if source.stat().st_size>500*1024*1024: raise RuntimeError("Видео из Google Drive превышает лимит 500 МБ.")
+   else: download_source(src,source)
+   ready=0
    for clip in clips:
     if clip.get("user_id")!=job["user_id"]:continue
     start=max(0,float(clip["start_seconds"]));duration=float(clip["end_seconds"])-start
