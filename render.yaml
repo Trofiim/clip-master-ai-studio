@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: clipmaster-ffmpeg-worker
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: worker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: RENDER_WORKER_SECRET
+        sync: false
