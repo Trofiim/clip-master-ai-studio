@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { getSupabaseBrowserClient } from '../lib/supabase/client';
 
@@ -92,7 +92,7 @@ export default function Home() {
 
   useEffect(() => { void refreshJobs(accessToken); }, [accessToken]);
 
-  async function authenticate(event:React.FormEvent<HTMLFormElement>) {
+  async function authenticate(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAuthBusy(true); setAuthMessage('');
     try {
