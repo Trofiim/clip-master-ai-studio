@@ -67,6 +67,7 @@ create policy "Users manage their own connected accounts" on public.connected_ac
 drop policy if exists "Users manage their own publication jobs" on public.publication_jobs;
 create policy "Users manage their own publication jobs" on public.publication_jobs for all to authenticated using((select auth.uid())=user_id) with check((select auth.uid())=user_id);
 grant usage on schema public to authenticated;
+revoke all on table public.video_jobs,public.clips,public.connected_accounts,public.publication_jobs from anon;
 grant select,insert,update,delete on public.video_jobs,public.clips,public.connected_accounts,public.publication_jobs to authenticated;
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values('clipmaster-media','clipmaster-media',false,52428800,array['video/mp4','video/webm','image/jpeg','image/png'])
