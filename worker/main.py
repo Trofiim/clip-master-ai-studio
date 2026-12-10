@@ -11,7 +11,7 @@ app=FastAPI(title="ClipMaster FFmpeg Worker")
 class RenderRequest(BaseModel): job_id:str
 def headers(extra=None):
  if not SUPABASE_URL or not SERVICE_KEY: raise RuntimeError("Supabase credentials missing")
- h={"apikey":SERVICE_KEY,"Authorization":f"Bearer {SERVICE_KEY}"}
+ h={"apikey":SERVICE_KEY}
  if extra:h.update(extra)
  return h
 def get(path):
