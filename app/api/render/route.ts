@@ -10,9 +10,9 @@ export async function POST(req:Request){
  const sb=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{headers:{Authorization:'Bearer '+token}}});
  const {data:auth,error:ae}=await sb.auth.getUser(token);if(ae||!auth.user)return NextResponse.json({message:'Сессия истекла.'},{status:401});
  const body=await req.json();const id=String(body?.jobId||'');if(!/^[0-9a-f-]{36}$/i.test(id))return NextResponse.json({message:'Некорректный ID.'},{status:400});
- const {data:job,error}=await sb.from('video_jobs').select('id,user_id,status,source_storage_path').eq('id',id).eq('user_id',auth.user.id).single();
+ const {data:job,error}=await sb.from('video_jobs').select('id,user_id,status,source_storage_path,source_drive_file_id').eq('id',id).eq('user_id',auth.user.id).single();
  if(error||!job)return NextResponse.json({message:'Задание не найдено.'},{status:404});
- if(!job.source_storage_path||!job.source_storage_path.startsWith(auth.user.id+'/'))return NextResponse.json({message:'Сначала загрузите исходный видеофайл.'},{status:400});
+ if(!((job.source_storage_path&&job.source_storage_path.startsWith(auth.user.id+'/'))||job.source_drive_file_id))return NextResponse.json({message:'Сначала подключите исходник из Google Drive.'},{status:400});
  if(!['awaiting_source','failed'].includes(job.status))return NextResponse.json({message:'Задание нельзя отправить на монтаж в текущем статусе.'},{status:409});
  const worker=process.env.RENDER_WORKER_URL,secret=process.env.RENDER_WORKER_SECRET;if(!worker||!secret)return NextResponse.json({message:'FFmpeg-воркер ещё не развёрнут. Нужен запуск сервиса из папки worker и настройка RENDER_WORKER_URL и RENDER_WORKER_SECRET в Vercel.'},{status:503});
  const {error:ue}=await sb.from('video_jobs').update({status:'processing',error_message:null}).eq('id',id).eq('user_id',auth.user.id);if(ue)return NextResponse.json({message:'Не удалось поставить задание в очередь.'},{status:500});
