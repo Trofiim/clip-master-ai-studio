@@ -123,7 +123,7 @@ export async function GET(req: Request) {
     }
 
     const { error: clipSaveError } = await supabase.from('clips').insert(
-      clips.map((clip, index) => ({
+      clips.map((clip: { start_seconds: number; end_seconds: number; title: string; hook: string; reason: string }, index: number) => ({
         job_id: job.id,
         user_id: job.user_id,
         clip_index: index + 1,
