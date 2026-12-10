@@ -38,3 +38,8 @@
 - `SUPADATA_MODE` — необязательный режим `native` (по умолчанию, только готовые субтитры) или `auto` (поставщик может создавать расшифровку, если дорожки нет; это расходует дополнительные кредиты).
 - `OPENAI_MODEL` — необязательная модель, по умолчанию `gpt-4o-mini`.
 - `YT_ANDROID_CLIENT_VERSION`, `YT_IOS_CLIENT_VERSION`, `YT_WEB_CLIENT_VERSION` — необязательные версии клиентов для InnerTube; значения по умолчанию указаны в API route и могут устареть.
+
+
+## Cloud workflow implementation
+
+See [CLOUD_PIPELINE.md](./CLOUD_PIPELINE.md) for the architecture, current implementation status, required environment variables, and the next media-processing and publishing stages. The current website saves analyzed YouTube timestamp selections to each signed-in user's Supabase account. MP4 rendering and automatic publication are not yet implemented.

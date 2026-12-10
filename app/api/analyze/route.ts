@@ -1,7 +1,21 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
+
+function getUserSupabaseClient(req: Request) {
+  const authorization = req.headers.get('authorization') || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  if (!token) throw new Error('Войдите в аккаунт ClipMaster перед запуском анализа.');
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error('Supabase не настроен в переменных окружения Vercel.');
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { headers: { Authorization: 'Bearer ' + token } },
+  });
+}
 
 type CaptionTrack = {
   baseUrl?: string;
@@ -431,11 +445,45 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: 'Для надёжного получения субтитров нужен SUPADATA_API_KEY. Добавьте ключ Supadata в Environment Variables того же проекта Vercel.' }, { status: 503 });
     }
 
+    let supabase: ReturnType<typeof getUserSupabaseClient>;
+    try {
+      supabase = getUserSupabaseClient(req);
+    } catch (error: any) {
+      return NextResponse.json({ message: error?.message || 'Не удалось проверить вход в аккаунт.' }, { status: 401 });
+    }
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) {
+      return NextResponse.json({ message: 'Сессия истекла. Войдите в ClipMaster снова.' }, { status: 401 });
+    }
+    const user = authData.user;
+
+    const { data: job, error: jobError } = await supabase
+      .from('video_jobs')
+      .insert({
+        user_id: user.id,
+        source_url: url,
+        source_video_id: id,
+        source_type: 'youtube',
+        status: 'reading_captions',
+        requested_clip_count: Math.max(1, Math.min(20, Number(body.count) || 5)),
+        target_duration_seconds: Math.max(15, Math.min(90, Number(body.duration) || 30)),
+        aspect_ratio: ['9:16','1:1','16:9'].includes(String(body.ratio)) ? String(body.ratio) : '9:16',
+        style: String(body.style || 'Динамичный').slice(0, 80),
+      })
+      .select('id')
+      .single();
+    if (jobError || !job) {
+      console.error('ClipMaster job create error:', jobError);
+      return NextResponse.json({ message: 'Не удалось сохранить задание в Supabase. Проверьте доступ Data API и RLS.' }, { status: 500 });
+    }
+
     let transcript: TranscriptResult;
     try {
       transcript = await getTranscript(id);
     } catch (error: any) {
-      return NextResponse.json({ message: error?.message || 'Не удалось получить субтитры.' }, { status: 422 });
+      const message = error?.message || 'Не удалось получить субтитры.';
+      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
+      return NextResponse.json({ message, jobId: job.id }, { status: 422 });
     }
 
     const count = Math.max(1, Math.min(20, Number(body.count) || 5));
@@ -472,12 +520,18 @@ ${timestampedTranscript}`;
 
     if (!ai.ok) {
       const err = await ai.text();
-      return NextResponse.json({ message: `Ошибка AI-сервиса (${ai.status}). ${err.slice(0, 300)}` }, { status: 502 });
+      const message = `Ошибка AI-сервиса (${ai.status}). ${err.slice(0, 300)}`;
+      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
+      return NextResponse.json({ message, jobId: job.id }, { status: 502 });
     }
     const result = await ai.json();
     let parsed: any;
     try { parsed = JSON.parse(result.choices?.[0]?.message?.content || '{}'); }
-    catch { return NextResponse.json({ message: 'AI вернул ответ, который не удалось разобрать.' }, { status: 502 }); }
+    catch {
+      const message = 'AI вернул ответ, который не удалось разобрать.';
+      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
+      return NextResponse.json({ message, jobId: job.id }, { status: 502 });
+    }
 
     const clips = Array.isArray(parsed?.clips) ? parsed.clips.slice(0, count).map((clip: any) => ({
       start_seconds: Math.max(0, Number(clip.start_seconds) || 0),
@@ -487,8 +541,48 @@ ${timestampedTranscript}`;
       reason: String(clip.reason || '').slice(0, 700),
     })).filter((clip: any) => clip.end_seconds > clip.start_seconds) : [];
 
+    if (!clips.length) {
+      const message = 'AI не вернул подходящих фрагментов. Попробуйте другое видео или настройки.';
+      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
+      return NextResponse.json({ message, jobId: job.id }, { status: 502 });
+    }
+
+    const { error: clipSaveError } = await supabase.from('clips').insert(
+      clips.map((clip: any, index: number) => ({
+        job_id: job.id,
+        user_id: user.id,
+        clip_index: index + 1,
+        title: clip.title,
+        hook: clip.hook,
+        reason: clip.reason,
+        start_seconds: clip.start_seconds,
+        end_seconds: clip.end_seconds,
+        aspect_ratio: ['9:16','1:1','16:9'].includes(String(body.ratio)) ? String(body.ratio) : '9:16',
+        status: 'planned',
+      }))
+    );
+    if (clipSaveError) {
+      console.error('ClipMaster clip save error:', clipSaveError);
+      await supabase.from('video_jobs').update({ status: 'failed', error_message: 'Не удалось сохранить список клипов.' }).eq('id', job.id);
+      return NextResponse.json({ message: 'AI выбрал моменты, но не удалось сохранить их в облаке.' }, { status: 500 });
+    }
+
+    const { error: jobUpdateError } = await supabase.from('video_jobs').update({
+      status: 'awaiting_source',
+      transcript_language: transcript.language,
+      transcript_source: transcript.source,
+      metadata: {
+        timecodesFromCaptions: true,
+        transcriptSegments: transcript.segments.length,
+        transcriptLength: transcript.text.length,
+        sourceStatus: 'awaiting_authorized_media',
+      },
+    }).eq('id', job.id);
+    if (jobUpdateError) console.error('ClipMaster job update error:', jobUpdateError);
+
     return NextResponse.json({
-      message: `Субтитры получены через ${transcript.source} (${transcript.language}). AI выбрал ${clips.length} моментов. Таймкоды взяты из временных отметок субтитров и требуют проверки перед монтажом.`,
+      message: `Субтитры получены через ${transcript.source} (${transcript.language}). AI выбрал ${clips.length} моментов и сохранил их в облаке. Для создания MP4 нужен разрешённый исходный медиаматериал.`,
+      jobId: job.id,
       videoId: id,
       clips,
       transcriptLength: transcript.text.length,
