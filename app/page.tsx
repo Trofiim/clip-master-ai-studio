@@ -128,15 +128,44 @@ export default function Home() {
   async function uploadSource(job: Job, file?: File) {
     if (!session || !file) return;
     if (!file.type.startsWith('video/')) { setAuthMessage('Выберите видеофайл.'); return; }
-    if (file.size > 50 * 1024 * 1024) { setAuthMessage('Файл больше текущего лимита хранилища 50 МБ.'); return; }
-    setAuthMessage('Загружаем исходное видео в приватное облако…');
+    const maxFileSize = 500 * 1024 * 1024;
+    if (file.size > maxFileSize) { setAuthMessage('Файл больше 500 МБ. Уменьшите размер видео или выберите другой файл.'); return; }
+    setAuthMessage('Подготавливаем видео к загрузке в облако…');
     try {
       const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
-      const path = session.user.id + '/' + job.id + '/source.' + ext;
+      const basePath = session.user.id + '/' + job.id + '/';
+      const manifestPath = basePath + 'source.manifest.json';
       const client = getSupabaseBrowserClient();
-      const { error: uploadError } = await client.storage.from('clipmaster-media').upload(path, file, { upsert: true, contentType: file.type });
-      if (uploadError) throw uploadError;
-      const { error: updateError } = await client.from('video_jobs').update({ source_storage_path: path }).eq('id', job.id).eq('user_id', session.user.id);
+      const bucket = client.storage.from('clipmaster-media');
+      const chunkSize = 40 * 1024 * 1024;
+      const totalChunks = Math.ceil(file.size / chunkSize);
+      for (let index = 0; index < totalChunks; index++) {
+        const start = index * chunkSize;
+        const end = Math.min(start + chunkSize, file.size);
+        const part = file.slice(start, end, 'application/octet-stream');
+        const partPath = basePath + 'source.parts/part-' + String(index).padStart(5, '0');
+        setAuthMessage('Загружаем часть ' + (index + 1) + ' из ' + totalChunks + '…');
+        const { error: partError } = await bucket.upload(partPath, part, { upsert: true, contentType: 'application/octet-stream' });
+        if (partError) throw partError;
+      }
+      const manifest = {
+        version: 1,
+        original_name: file.name,
+        extension: ext,
+        content_type: file.type,
+        size: file.size,
+        chunk_size: chunkSize,
+        chunks: Array.from({ length: totalChunks }, (_, index) =>
+          basePath + 'source.parts/part-' + String(index).padStart(5, '0')
+        )
+      };
+      const { error: manifestError } = await bucket.upload(
+        manifestPath,
+        new Blob([JSON.stringify(manifest)], { type: 'application/json' }),
+        { upsert: true, contentType: 'application/json' }
+      );
+      if (manifestError) throw manifestError;
+      const { error: updateError } = await client.from('video_jobs').update({ source_storage_path: manifestPath }).eq('id', job.id).eq('user_id', session.user.id);
       if (updateError) throw updateError;
       setAuthMessage('Исходник сохранён в приватном облаке.');
       await refreshJobs(session.access_token);
@@ -225,7 +254,7 @@ export default function Home() {
         <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходное видео на YouTube ↗</a>
         <small>{new Date(job.created_at).toLocaleString()}</small>
         {job.status === 'awaiting_source' && <div className="source-actions">
-          <label className="source-file">Выбрать исходный видеофайл
+          <label className="source-file">Выбрать исходное видео (до 500 МБ)
             <input type="file" accept="video/*" onChange={e => { void uploadSource(job, e.target.files?.[0]); e.currentTarget.value = ''; }} />
           </label>
           {job.source_storage_path && <button className="render-button" onClick={() => void renderJob(job)}>Создать MP4 в облаке</button>}
