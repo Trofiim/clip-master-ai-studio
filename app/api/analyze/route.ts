@@ -446,7 +446,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: error?.message || 'Не удалось проверить вход в аккаунт.' }, { status: 401 });
     }
 
-    const requestToken = (req.headers.get('authorization') || '').replace(/^Bearer\\s+/i, '').trim();
+    const requestAuthorization = req.headers.get('authorization') || '';
+    const requestToken = requestAuthorization.toLowerCase().startsWith('bearer ')
+      ? requestAuthorization.slice(7).trim()
+      : '';
+    if (!requestToken) {
+      return NextResponse.json({ message: 'Не получен токен входа. Обновите страницу и войдите снова.' }, { status: 401 });
+    }
     const { data: authData, error: authError } = await supabase.auth.getUser(requestToken);
     if (authError || !authData.user) {
       return NextResponse.json({ message: 'Сессия истекла. Войдите в ClipMaster снова.' }, { status: 401 });
