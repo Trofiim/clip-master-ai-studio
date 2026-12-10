@@ -1,4 +1,4 @@
-import os,tempfile,subprocess
+import os,tempfile,subprocess,json
 from pathlib import Path
 import requests
 from fastapi import FastAPI,Header,HTTPException,BackgroundTasks
@@ -24,6 +24,28 @@ def download(path,dest):
   with open(dest,"wb") as out:
    for chunk in r.iter_content(1024*1024):
     if chunk:out.write(chunk)
+def download_source(path,dest):
+ if not path.endswith("source.manifest.json"):
+  download(path,dest)
+  return
+ r=requests.get(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{path}",headers=headers(),timeout=60)
+ r.raise_for_status()
+ manifest=r.json()
+ chunks=manifest.get("chunks")
+ prefix=str(Path(path).parent).replace("\\\\","/")+"/source.parts/part-"
+ if manifest.get("version")!=1 or not isinstance(chunks,list) or not chunks or len(chunks)>13:
+  raise RuntimeError("Некорректное описание частей исходного видео.")
+ with open(dest,"wb") as out:
+  for index,part_path in enumerate(chunks):
+   if not isinstance(part_path,str) or not part_path.startswith(prefix) or ".." in part_path:
+    raise RuntimeError("Недопустимый путь части исходного видео.")
+   with requests.get(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{part_path}",headers=headers(),stream=True,timeout=120) as part:
+    part.raise_for_status()
+    for block in part.iter_content(1024*1024):
+     if block:out.write(block)
+ expected=manifest.get("size")
+ if isinstance(expected,int) and dest.stat().st_size!=expected:
+  raise RuntimeError("Размер собранного исходного видео не совпадает с исходным.")
 def upload(path,source):
  with open(source,"rb") as data:
   r=requests.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{path}",headers=headers({"Content-Type":"video/mp4","x-upsert":"true"}),data=data,timeout=300)
@@ -45,7 +67,7 @@ def run_render(job_id):
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
-   root=Path(tmp);source=root/("source"+(Path(src).suffix or ".mp4"));download(src,source);ready=0
+   root=Path(tmp);source=root/("source"+(Path(src).suffix or ".mp4"));download_source(src,source);ready=0
    for clip in clips:
     if clip.get("user_id")!=job["user_id"]:continue
     start=max(0,float(clip["start_seconds"]));duration=float(clip["end_seconds"])-start
