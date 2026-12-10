@@ -441,10 +441,6 @@ export async function POST(req: Request) {
     if (!process.env.OPENAI_API_KEY) {
       return NextResponse.json({ message: 'На сервере не настроен OPENAI_API_KEY. Добавьте ключ OpenAI в Environment Variables Vercel.' }, { status: 503 });
     }
-    if (!process.env.SUPADATA_API_KEY) {
-      return NextResponse.json({ message: 'Для надёжного получения субтитров нужен SUPADATA_API_KEY. Добавьте ключ Supadata в Environment Variables того же проекта Vercel.' }, { status: 503 });
-    }
-
     let supabase: ReturnType<typeof getUserSupabaseClient>;
     try {
       supabase = getUserSupabaseClient(req);

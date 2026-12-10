@@ -27,7 +27,7 @@ The database contains metadata/queue tables only. No platform credentials or ref
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (legacy anon key is accepted as fallback)
 - `OPENAI_API_KEY` (server only)
-- `SUPADATA_API_KEY` (server only)
+- `SUPADATA_API_KEY` (server only, optional; when absent the application tries its built-in public-caption fallback, which YouTube may restrict)
 - `SUPADATA_MODE=native`
 - `OPENAI_MODEL=gpt-4o-mini`
 
@@ -41,3 +41,8 @@ After connecting the Git repository to the existing Vercel project:
 4. Sign up and sign in from the deployed site.
 5. Run one public video with available captions and verify rows appear in `video_jobs` and `clips`.
 6. Confirm a second user cannot read the first user's records.
+
+
+### Caption provider fallback
+
+Supadata is optional. When `SUPADATA_API_KEY` is absent, the API tries the existing YouTube caption-track fallback. YouTube may block requests from hosting-provider IP addresses; if that happens, a caption provider key is needed. This change does not download the video stream.
