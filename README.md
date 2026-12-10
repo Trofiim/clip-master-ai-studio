@@ -43,3 +43,8 @@
 ## Cloud workflow implementation
 
 See [CLOUD_PIPELINE.md](./CLOUD_PIPELINE.md) for the architecture, current implementation status, required environment variables, and the next media-processing and publishing stages. The current website saves analyzed YouTube timestamp selections to each signed-in user's Supabase account. MP4 rendering and automatic publication are not yet implemented.
+
+
+## Free AI analysis queue
+
+Clip selection uses the AI Horde public text-generation queue by default; no OpenAI API key is required. The anonymous queue is shared, so jobs may wait or be rejected when it is busy. An optional private AI Horde key can be supplied as `AI_HORDE_API_KEY` in Vercel Environment Variables.

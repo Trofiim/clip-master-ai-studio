@@ -2,6 +2,48 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
+export const maxDuration = 30;
+
+function parseClipResponse(raw: string, count: number) {
+  const cleaned = raw.replace(/\x60{3}(?:json)?/gi, '').replace(/\x60{3}/g, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('AI Horde вернул ответ без JSON.');
+  const parsed = JSON.parse(cleaned.slice(start, end + 1));
+  if (!Array.isArray(parsed?.clips)) throw new Error('В ответе AI Horde нет списка клипов.');
+
+  return parsed.clips.slice(0, count).map((clip: any) => ({
+    start_seconds: Math.max(0, Number(clip?.start_seconds) || 0),
+    end_seconds: Math.max(0, Number(clip?.end_seconds) || 0),
+    title: String(clip?.title || 'Интересный момент').slice(0, 140),
+    hook: String(clip?.hook || '').slice(0, 500),
+    reason: String(clip?.reason || '').slice(0, 700),
+  })).filter((clip: any) =>
+    Number.isFinite(clip.start_seconds) &&
+    Number.isFinite(clip.end_seconds) &&
+    clip.end_seconds > clip.start_seconds &&
+    clip.end_seconds - clip.start_seconds <= 240
+  );
+}
+
+async function fetchHordeStatus(requestId: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const response = await fetch('https://aihorde.net/api/v2/generate/text/status/' + encodeURIComponent(requestId), {
+      headers: { 'Client-Agent': 'ClipMasterAI:1.0:github.com/Trofiim/clip-master-ai-studio' },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (response.status === 404) return { expired: true };
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function GET(req: Request) {
   const authorization = req.headers.get('authorization') || '';
@@ -16,19 +58,116 @@ export async function GET(req: Request) {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { headers: { Authorization: 'Bearer ' + token } },
   });
+
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) return NextResponse.json({ message: 'Сессия истекла. Войдите снова.' }, { status: 401 });
 
+  const selectQuery = 'id,user_id,source_url,source_video_id,status,requested_clip_count,target_duration_seconds,aspect_ratio,style,transcript_language,transcript_source,error_message,metadata,created_at,clips(id,clip_index,title,hook,reason,start_seconds,end_seconds,status)';
+  const { data: initialJobs, error: initialError } = await supabase
+    .from('video_jobs')
+    .select(selectQuery)
+    .eq('user_id', authData.user.id)
+    .order('created_at', { ascending: false })
+    .limit(20);
+
+  if (initialError) {
+    console.error('ClipMaster jobs list error:', initialError);
+    return NextResponse.json({ message: 'Не удалось загрузить историю заданий.' }, { status: 500 });
+  }
+
+  const pending = (initialJobs || []).filter((job: any) =>
+    job.status === 'analyzing' &&
+    job.metadata?.aiProvider === 'AI Horde' &&
+    typeof job.metadata?.aiHordeRequestId === 'string'
+  ).slice(0, 4);
+
+  await Promise.all(pending.map(async (job: any) => {
+    const result: any = await fetchHordeStatus(job.metadata.aiHordeRequestId);
+    if (!result) return;
+
+    if (result.expired || result.faulted) {
+      const message = result.expired
+        ? 'Задача истекла в бесплатной очереди AI Horde. Запустите анализ ещё раз.'
+        : 'AI Horde не смог выполнить анализ. Попробуйте повторить задачу.';
+      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
+      return;
+    }
+
+    if (!result.done) return;
+    const generation = Array.isArray(result.generations) ? result.generations.find((item: any) => item?.text && item?.state !== 'censored' && item?.state !== 'csam') : null;
+    if (!generation?.text) {
+      await supabase.from('video_jobs').update({
+        status: 'failed',
+        error_message: 'AI Horde завершил запрос без пригодного текста. Запустите анализ ещё раз.',
+      }).eq('id', job.id);
+      return;
+    }
+
+    let clips: ReturnType<typeof parseClipResponse>;
+    try {
+      clips = parseClipResponse(String(generation.text), Number(job.requested_clip_count) || 5);
+    } catch (error: any) {
+      await supabase.from('video_jobs').update({
+        status: 'failed',
+        error_message: error?.message || 'Не удалось разобрать результат AI Horde.',
+      }).eq('id', job.id);
+      return;
+    }
+
+    if (!clips.length) {
+      await supabase.from('video_jobs').update({
+        status: 'failed',
+        error_message: 'AI не вернул подходящих фрагментов. Попробуйте другое видео.',
+      }).eq('id', job.id);
+      return;
+    }
+
+    const { error: clipSaveError } = await supabase.from('clips').insert(
+      clips.map((clip, index) => ({
+        job_id: job.id,
+        user_id: job.user_id,
+        clip_index: index + 1,
+        title: clip.title,
+        hook: clip.hook,
+        reason: clip.reason,
+        start_seconds: clip.start_seconds,
+        end_seconds: clip.end_seconds,
+        aspect_ratio: job.aspect_ratio,
+        status: 'planned',
+      }))
+    );
+
+    if (clipSaveError) {
+      console.error('ClipMaster clip save error:', clipSaveError);
+      await supabase.from('video_jobs').update({
+        status: 'failed',
+        error_message: 'Не удалось сохранить найденные клипы в облаке.',
+      }).eq('id', job.id);
+      return;
+    }
+
+    await supabase.from('video_jobs').update({
+      status: 'awaiting_source',
+      metadata: {
+        ...(job.metadata || {}),
+        aiModel: generation.model || null,
+        aiWorker: generation.worker_name || null,
+        analysisCompletedAt: new Date().toISOString(),
+        clipCount: clips.length,
+      },
+    }).eq('id', job.id);
+  }));
+
   const { data, error } = await supabase
     .from('video_jobs')
-    .select('id,source_url,source_video_id,status,requested_clip_count,target_duration_seconds,aspect_ratio,style,transcript_language,transcript_source,error_message,created_at,clips(id,clip_index,title,hook,reason,start_seconds,end_seconds,status)')
+    .select(selectQuery)
     .eq('user_id', authData.user.id)
     .order('created_at', { ascending: false })
     .limit(20);
 
   if (error) {
-    console.error('ClipMaster jobs list error:', error);
-    return NextResponse.json({ message: 'Не удалось загрузить историю заданий.' }, { status: 500 });
+    console.error('ClipMaster jobs refresh error:', error);
+    return NextResponse.json({ message: 'Не удалось обновить историю заданий.' }, { status: 500 });
   }
   return NextResponse.json({ jobs: data || [] });
 }

@@ -438,20 +438,23 @@ export async function POST(req: Request) {
     const url = String(body?.url || '').trim();
     const id = extractVideoId(url);
     if (!id) return NextResponse.json({ message: 'Введите корректную ссылку YouTube.' }, { status: 400 });
-    if (!process.env.OPENAI_API_KEY) {
-      return NextResponse.json({ message: 'На сервере не настроен OPENAI_API_KEY. Добавьте ключ OpenAI в Environment Variables Vercel.' }, { status: 503 });
-    }
+
     let supabase: ReturnType<typeof getUserSupabaseClient>;
     try {
       supabase = getUserSupabaseClient(req);
     } catch (error: any) {
       return NextResponse.json({ message: error?.message || 'Не удалось проверить вход в аккаунт.' }, { status: 401 });
     }
+
     const { data: authData, error: authError } = await supabase.auth.getUser();
     if (authError || !authData.user) {
       return NextResponse.json({ message: 'Сессия истекла. Войдите в ClipMaster снова.' }, { status: 401 });
     }
     const user = authData.user;
+    const count = Math.max(1, Math.min(20, Number(body.count) || 5));
+    const duration = Math.max(15, Math.min(90, Number(body.duration) || 30));
+    const ratio = ['9:16','1:1','16:9'].includes(String(body.ratio)) ? String(body.ratio) : '9:16';
+    const style = String(body.style || 'Динамичный').slice(0, 80);
 
     const { data: job, error: jobError } = await supabase
       .from('video_jobs')
@@ -461,13 +464,14 @@ export async function POST(req: Request) {
         source_video_id: id,
         source_type: 'youtube',
         status: 'reading_captions',
-        requested_clip_count: Math.max(1, Math.min(20, Number(body.count) || 5)),
-        target_duration_seconds: Math.max(15, Math.min(90, Number(body.duration) || 30)),
-        aspect_ratio: ['9:16','1:1','16:9'].includes(String(body.ratio)) ? String(body.ratio) : '9:16',
-        style: String(body.style || 'Динамичный').slice(0, 80),
+        requested_clip_count: count,
+        target_duration_seconds: duration,
+        aspect_ratio: ratio,
+        style,
       })
       .select('id')
       .single();
+
     if (jobError || !job) {
       console.error('ClipMaster job create error:', jobError);
       return NextResponse.json({ message: 'Не удалось сохранить задание в Supabase. Проверьте доступ Data API и RLS.' }, { status: 500 });
@@ -482,112 +486,92 @@ export async function POST(req: Request) {
       return NextResponse.json({ message, jobId: job.id }, { status: 422 });
     }
 
-    const count = Math.max(1, Math.min(20, Number(body.count) || 5));
-    const duration = Math.max(15, Math.min(90, Number(body.duration) || 30));
-    const ratio = String(body.ratio || '9:16');
-    const style = String(body.style || 'Динамичный');
     const timestampedTranscript = transcript.segments
-      .map((segment) => `[${formatTimestamp(segment.start_seconds)}] ${segment.text}`)
+      .map((segment) => '[' + formatTimestamp(segment.start_seconds) + '] ' + segment.text)
       .join('\n')
-      .slice(0, 50000);
+      .slice(0, 18000);
 
-    const prompt = `Ты редактор коротких видео. Проанализируй транскрипт с реальными временными отметками YouTube и выбери ${count} наиболее сильных фрагментов для клипов целевой длительностью около ${duration} секунд. Стиль: ${style}. Формат: ${ratio}.
-Правила: используй временные отметки в квадратных скобках как основу таймкодов; не выдумывай начало позже или раньше исходного видео; подбирай непрерывные интервалы с завершённой мыслью, сильным началом и концом; избегай обрыва фразы; старайся не дублировать одни и те же моменты. Если точная длительность ${duration} секунд невозможна без обрыва мысли, выбери ближайший естественный интервал.
-Ответь только JSON-объектом вида {"clips":[{"start_seconds":число,"end_seconds":число,"title":"...","hook":"...","reason":"..."}]}. Таймкоды в секундах от начала видео.
-Транскрипт:
-${timestampedTranscript}`;
+    const prompt = [
+      'Ты редактор коротких видео. Проанализируй транскрипт с реальными временными отметками YouTube и выбери ' + count + ' наиболее сильных фрагментов для клипов целевой длительностью около ' + duration + ' секунд. Стиль: ' + style + '. Формат: ' + ratio + '.',
+      'Правила: используй временные отметки в квадратных скобках как основу таймкодов; не выдумывай начало позже или раньше исходного видео; выбирай непрерывные интервалы с завершённой мыслью, сильным началом и концом; избегай обрыва фразы; не дублируй одни и те же моменты. Если точная длительность невозможна без обрыва мысли, выбери ближайший естественный интервал.',
+      'Ответь только валидным JSON, без Markdown и пояснений, вида {"clips":[{"start_seconds":число,"end_seconds":число,"title":"...","hook":"...","reason":"..."}]}. Таймкоды — секунды от начала видео. Не добавляй фрагменты, для которых нет подтверждения в транскрипте.',
+      'Транскрипт:',
+      timestampedTranscript
+    ].join('\n');
 
-    const ai = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        temperature: 0.3,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: 'Ты опытный редактор коротких видео. Используй только временные отметки из переданного транскрипта. Не придумывай факты и таймкоды.' },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    }, 25000);
-
-    if (!ai.ok) {
-      const err = await ai.text();
-      const message = `Ошибка AI-сервиса (${ai.status}). ${err.slice(0, 300)}`;
+    const hordeKey = process.env.AI_HORDE_API_KEY || '0000000000';
+    let hordeResponse: Response;
+    try {
+      hordeResponse = await fetchWithTimeout('https://aihorde.net/api/v2/generate/text/async', {
+        method: 'POST',
+        headers: {
+          'apikey': hordeKey,
+          'Client-Agent': 'ClipMasterAI:1.0:github.com/Trofiim/clip-master-ai-studio',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt,
+          params: {
+            max_length: 1600,
+            max_context_length: 8192,
+            temperature: 0.3,
+            rep_pen: 1.05,
+          },
+          context_fit: 'ignore',
+          allow_downgrade: true,
+        }),
+      }, 15000);
+    } catch {
+      const message = 'Бесплатная очередь AI Horde сейчас не ответила. Повторите попытку немного позже.';
       await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
-      return NextResponse.json({ message, jobId: job.id }, { status: 502 });
+      return NextResponse.json({ message, jobId: job.id }, { status: 503 });
     }
-    const result = await ai.json();
-    let parsed: any;
-    try { parsed = JSON.parse(result.choices?.[0]?.message?.content || '{}'); }
-    catch {
-      const message = 'AI вернул ответ, который не удалось разобрать.';
+
+    let hordePayload: any = null;
+    try { hordePayload = await hordeResponse.json(); } catch { /* handled below */ }
+    if (!hordeResponse.ok || typeof hordePayload?.id !== 'string') {
+      const detail = String(hordePayload?.message || hordePayload?.error || '').slice(0, 220);
+      const message = hordeResponse.status === 429
+        ? 'Бесплатная очередь AI Horde перегружена. Подождите и повторите попытку.'
+        : hordeResponse.status === 403
+          ? 'AI Horde не принял запрос в бесплатный лимит. Уменьшите число клипов или попробуйте позже.'
+          : 'AI Horde не принял задачу.' + (detail ? ' ' + detail : '');
       await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
-      return NextResponse.json({ message, jobId: job.id }, { status: 502 });
+      return NextResponse.json({ message, jobId: job.id }, { status: 503 });
     }
 
-    const clips = Array.isArray(parsed?.clips) ? parsed.clips.slice(0, count).map((clip: any) => ({
-      start_seconds: Math.max(0, Number(clip.start_seconds) || 0),
-      end_seconds: Math.max(0, Number(clip.end_seconds) || 0),
-      title: String(clip.title || 'Интересный момент').slice(0, 140),
-      hook: String(clip.hook || '').slice(0, 500),
-      reason: String(clip.reason || '').slice(0, 700),
-    })).filter((clip: any) => clip.end_seconds > clip.start_seconds) : [];
+    const metadata = {
+      timecodesFromCaptions: true,
+      transcriptSegments: transcript.segments.length,
+      transcriptLength: transcript.text.length,
+      sourceStatus: 'awaiting_authorized_media',
+      aiProvider: 'AI Horde',
+      aiHordeRequestId: hordePayload.id,
+      aiQueueMessage: String(hordePayload.message || ''),
+    };
 
-    if (!clips.length) {
-      const message = 'AI не вернул подходящих фрагментов. Попробуйте другое видео или настройки.';
-      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
-      return NextResponse.json({ message, jobId: job.id }, { status: 502 });
-    }
-
-    const { error: clipSaveError } = await supabase.from('clips').insert(
-      clips.map((clip: any, index: number) => ({
-        job_id: job.id,
-        user_id: user.id,
-        clip_index: index + 1,
-        title: clip.title,
-        hook: clip.hook,
-        reason: clip.reason,
-        start_seconds: clip.start_seconds,
-        end_seconds: clip.end_seconds,
-        aspect_ratio: ['9:16','1:1','16:9'].includes(String(body.ratio)) ? String(body.ratio) : '9:16',
-        status: 'planned',
-      }))
-    );
-    if (clipSaveError) {
-      console.error('ClipMaster clip save error:', clipSaveError);
-      await supabase.from('video_jobs').update({ status: 'failed', error_message: 'Не удалось сохранить список клипов.' }).eq('id', job.id);
-      return NextResponse.json({ message: 'AI выбрал моменты, но не удалось сохранить их в облаке.' }, { status: 500 });
-    }
-
-    const { error: jobUpdateError } = await supabase.from('video_jobs').update({
-      status: 'awaiting_source',
+    const { error: updateError } = await supabase.from('video_jobs').update({
+      status: 'analyzing',
       transcript_language: transcript.language,
       transcript_source: transcript.source,
-      metadata: {
-        timecodesFromCaptions: true,
-        transcriptSegments: transcript.segments.length,
-        transcriptLength: transcript.text.length,
-        sourceStatus: 'awaiting_authorized_media',
-      },
+      metadata,
     }).eq('id', job.id);
-    if (jobUpdateError) console.error('ClipMaster job update error:', jobUpdateError);
+
+    if (updateError) {
+      console.error('ClipMaster job queue update error:', updateError);
+      return NextResponse.json({ message: 'AI принял задачу, но не удалось сохранить её состояние в облаке.', jobId: job.id }, { status: 500 });
+    }
 
     return NextResponse.json({
-      message: `Субтитры получены через ${transcript.source} (${transcript.language}). AI выбрал ${clips.length} моментов и сохранил их в облаке. Для создания MP4 нужен разрешённый исходный медиаматериал.`,
+      message: 'Субтитры получены через ' + transcript.source + '. Задание отправлено в бесплатную очередь AI Horde; результат появится в разделе «Мои задания».',
       jobId: job.id,
       videoId: id,
-      clips,
-      transcriptLength: transcript.text.length,
+      status: 'analyzing',
+      analysisPending: true,
       transcriptSegments: transcript.segments.length,
       subtitleLanguage: transcript.language,
-      subtitleKind: transcript.kind,
       subtitleSource: transcript.source,
-      timecodesFromCaptions: true,
-    });
+    }, { status: 202 });
   } catch (error) {
     console.error('ClipMaster analyze error:', error);
     return NextResponse.json({ message: 'Не удалось обработать запрос. Проверьте ссылку и повторите попытку.' }, { status: 400 });

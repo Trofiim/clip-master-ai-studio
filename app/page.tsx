@@ -27,7 +27,7 @@ type Job = {
 const statusLabel: Record<string,string> = {
   queued: 'В очереди',
   reading_captions: 'Получаем субтитры',
-  analyzing: 'AI анализирует',
+  analyzing: 'AI анализирует (бесплатная очередь)',
   awaiting_source: 'Моменты сохранены · ждём исходный файл с разрешением',
   processing: 'Создаём клипы',
   ready: 'Готово',
@@ -92,6 +92,13 @@ export default function Home() {
 
   useEffect(() => { void refreshJobs(accessToken); }, [accessToken]);
 
+  const hasPendingJobs = jobs.some((job) => job.status === 'analyzing');
+  useEffect(() => {
+    if (!accessToken || !hasPendingJobs) return;
+    const timer = window.setInterval(() => { void refreshJobs(accessToken); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [accessToken, hasPendingJobs]);
+
   async function authenticate(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAuthBusy(true); setAuthMessage('');
@@ -121,7 +128,7 @@ export default function Home() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!url.trim()) { setStatus('Вставьте ссылку на видео.'); return; }
     if (!/youtube\.com|youtu\.be/i.test(url)) { setStatus('Пока принимаются ссылки YouTube.'); return; }
-    setBusy(true); setStatus('Получаем субтитры, анализируем и сохраняем план клипов в облаке…'); setClips([]);
+    setBusy(true); setStatus('Получаем субтитры и отправляем анализ в бесплатную очередь AI…'); setClips([]);
     try {
       const response = await fetch('/api/analyze',{
         method:'POST',

@@ -9,7 +9,7 @@
 - A jobs endpoint and UI history list show each user's saved analysis jobs.
 
 ## Current behavior and honest boundary
-The current YouTube workflow reads available caption tracks (via Supadata) and asks the configured AI model to select timestamps. It does **not** yet render MP4 files. The saved job is marked `awaiting_source` until an authorized source file/stream is available for processing.
+The current YouTube workflow reads available caption tracks (via Supadata if configured, otherwise the built-in public-caption fallback) and sends the timestamped transcript to the free public AI Horde queue. It does **not** yet render MP4 files. The saved job is marked `awaiting_source` until an authorized source file/stream is available for processing.
 
 Do not add a YouTube media downloader or bypass YouTube access controls. YouTube's Terms of Service restrict downloading, copying, modifying and automated access except where expressly authorized or permitted by prior written permission. The YouTube API Services Developer Policies also prohibit downloading, importing, backing up, caching or storing YouTube audiovisual content without prior written approval.
 
@@ -20,14 +20,16 @@ The next media-processing integration must accept one of:
 
 The renderer should be a separate asynchronous worker (FFmpeg-based) rather than a long synchronous Next.js request. It should produce MP4 + thumbnail, upload them to the private bucket under `<user_id>/<job_id>/<clip_id>.mp4`, then update the clip/job statuses. Do not mark a clip ready before upload verification.
 
+AI Horde uses its shared anonymous public key by default. Queue times and admission are not guaranteed; a user-supplied AI Horde key can be configured as the server-only variable `AI_HORDE_API_KEY`.
+
 ## Publishing
 The database contains metadata/queue tables only. No platform credentials or refresh tokens are stored in the public schema. Implement OAuth using each platform's official API, store refresh tokens in server-only encrypted storage, and validate permissions before queuing uploads. Direct publishing remains subject to each platform's API access, scopes, account eligibility and app review.
 
 ## Required Vercel environment variables
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (legacy anon key is accepted as fallback)
-- `OPENAI_API_KEY` (server only)
 - `SUPADATA_API_KEY` (server only, optional; when absent the application tries its built-in public-caption fallback, which YouTube may restrict)
+- `AI_HORDE_API_KEY` (server only, optional; default anonymous public key is used when absent)
 - `SUPADATA_MODE=native`
 - `OPENAI_MODEL=gpt-4o-mini`
 
