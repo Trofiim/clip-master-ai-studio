@@ -22,6 +22,7 @@ type Job = {
   aspect_ratio: string;
   created_at: string;
   source_storage_path?: string | null;
+  source_drive_file_id?: string | null;
   clips?: Clip[];
 };
 
@@ -171,6 +172,20 @@ export default function Home() {
       await refreshJobs(session.access_token);
     } catch (error: any) { setAuthMessage(error?.message || 'Не удалось загрузить исходник.'); }
   }
+  async function connectDriveSource(job: Job, driveUrl: string) {
+    if (!session) return;
+    setAuthMessage('Сохраняем ссылку Google Drive…');
+    try {
+      const response = await fetch('/api/source/drive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+        body: JSON.stringify({ jobId: job.id, driveUrl })
+      });
+      const data = await response.json();
+      setAuthMessage(data.message || 'Источник Google Drive сохранён.');
+      if (response.ok) await refreshJobs(session.access_token);
+    } catch { setAuthMessage('Не удалось сохранить ссылку Google Drive.'); }
+  }
   async function renderJob(job: Job) {
     if (!session) return;
     setAuthMessage('Отправляем задание облачному FFmpeg…');
@@ -254,10 +269,16 @@ export default function Home() {
         <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходное видео на YouTube ↗</a>
         <small>{new Date(job.created_at).toLocaleString()}</small>
         {job.status === 'awaiting_source' && <div className="source-actions">
-          <label className="source-file">Выбрать исходное видео (до 500 МБ)
-            <input type="file" accept="video/*" onChange={e => { void uploadSource(job, e.target.files?.[0]); e.currentTarget.value = ''; }} />
+          <label className="source-file">Ссылка на исходное видео в Google Drive
+            <input type="url" placeholder="https://drive.google.com/file/d/..." id={'drive-' + job.id} />
           </label>
-          {job.source_storage_path && <button className="render-button" onClick={() => void renderJob(job)}>Создать MP4 в облаке</button>}
+          <p className="muted">В Google Drive откройте доступ «Все, у кого есть ссылка — Читатель». Скачивать файл на устройство не нужно.</p>
+          <button className="render-button" onClick={() => {
+            const field = document.getElementById('drive-' + job.id) as HTMLInputElement | null;
+            if (field?.value.trim()) void connectDriveSource(job, field.value.trim());
+            else setAuthMessage('Вставьте ссылку Google Drive.');
+          }}>Подключить Google Drive</button>
+          {job.source_drive_file_id && <button className="render-button" onClick={() => void renderJob(job)}>Создать MP4 в облаке</button>}
         </div>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
         {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>)}
