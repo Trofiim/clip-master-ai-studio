@@ -132,23 +132,27 @@ def fetch_authorized_video(raw,dest):
  raise RuntimeError("Не удалось получить видеофайл.")
 def run_youtube_import(job_id,youtube_url):
  try:
-  if not TUNELIO_API_KEY: raise RuntimeError("На Render не задан TUNELIO_API_KEY.")
-  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status")
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
   if not jobs or jobs[0].get("status")!="processing": return
-  user_id=jobs[0]["user_id"]
-  response=requests.get("https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
-  response.raise_for_status()
-  payload=response.json()
-  if payload.get("status")!="ok" or not payload.get("url"): raise RuntimeError("Tunelio не смог подготовить видео: "+str(payload.get("status") or "неизвестная ошибка"))
-  download_url=str(payload["url"])
-  parsed=safe_public_url(download_url)
-  if parsed.hostname not in ("tunelio.dev","www.tunelio.dev") and not parsed.hostname.endswith(".tunelio.dev"):
-   raise RuntimeError("Tunelio вернул ссылку на неожиданный домен.")
-  with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
-   source=Path(tmp)/"source-video.mp4"
-   fetch_authorized_video(download_url,str(source))
-   storage_path=upload_source_in_parts(source,user_id,job_id)
-  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
+  job=jobs[0]
+  user_id=job["user_id"]
+  storage_path=job.get("source_storage_path")
+  # Reuse an already-uploaded source after restart; do not spend Tunelio credits again.
+  if not storage_path:
+   if not TUNELIO_API_KEY: raise RuntimeError("На Render не задан TUNELIO_API_KEY.")
+   response=requests.get("https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
+   response.raise_for_status()
+   payload=response.json()
+   if payload.get("status")!="ok" or not payload.get("url"): raise RuntimeError("Tunelio не смог подготовить видео: "+str(payload.get("status") or "неизвестная ошибка"))
+   download_url=str(payload["url"])
+   parsed=safe_public_url(download_url)
+   if parsed.hostname not in ("tunelio.dev","www.tunelio.dev") and not parsed.hostname.endswith(".tunelio.dev"):
+    raise RuntimeError("Tunelio вернул ссылку на неожиданный домен.")
+   with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
+    source=Path(tmp)/"source-video.mp4"
+    fetch_authorized_video(download_url,str(source))
+    storage_path=upload_source_in_parts(source,user_id,job_id)
+   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
   run_render(job_id)
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
@@ -172,6 +176,40 @@ def run_import(job_id,source_url):
 
 @app.get("/health")
 def health():return {"ok":True,"service":"clipmaster-ffmpeg-worker"}
+# Supabase-backed recovery loop survives Render process restarts.
+_worker_active=set()
+_worker_lock=__import__("threading").Lock()
+def recover_pending_jobs():
+ while True:
+  try:
+   jobs=get("video_jobs?status=eq.processing&select=id,user_id,status,source_storage_path,source_drive_file_id,metadata&order=created_at.asc&limit=10")
+   for job in jobs:
+    job_id=job.get("id")
+    if not job_id: continue
+    with _worker_lock:
+     if job_id in _worker_active: continue
+     _worker_active.add(job_id)
+    try:
+     metadata=job.get("metadata") or {}
+     youtube_url=metadata.get("_worker_youtube_url") if isinstance(metadata,dict) else None
+     if job.get("source_storage_path") or job.get("source_drive_file_id"):
+      run_render(job_id)
+     elif youtube_url:
+      run_youtube_import(job_id,youtube_url)
+    except Exception as exc:
+     try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
+     except Exception: pass
+    finally:
+     with _worker_lock: _worker_active.discard(job_id)
+  except Exception:
+   pass
+  __import__("time").sleep(10)
+
+@app.on_event("startup")
+def start_recovery_worker():
+ import threading
+ threading.Thread(target=recover_pending_jobs,daemon=True,name="clipmaster-recovery").start()
+
 def run_render(job_id):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
@@ -252,17 +290,18 @@ def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker
  return {"job_id":payload.job_id,"status":"accepted"}
 
 @app.post("/youtube")
-def import_youtube(payload:YoutubeRequest,background_tasks:BackgroundTasks,x_worker_secret:str=Header(default="")):
+def import_youtube(payload:YoutubeRequest,x_worker_secret:str=Header(default="")):
  if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET: raise HTTPException(status_code=401,detail="Unauthorized")
- if not TUNELIO_API_KEY: raise HTTPException(status_code=503,detail="Tunelio API key is not configured")
  if len(payload.job_id)>64 or len(payload.youtube_url)>2048: raise HTTPException(status_code=400,detail="Invalid request")
  parsed=urlparse(payload.youtube_url)
  host=(parsed.hostname or "").lower()
  if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtu.be" or host.endswith(".youtu.be")):
   raise HTTPException(status_code=400,detail="A valid YouTube URL is required")
- jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status")
+ jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status,metadata")
  if not jobs: raise HTTPException(status_code=404,detail="Job not found")
  if jobs[0].get("status") not in ("awaiting_source","failed"): raise HTTPException(status_code=409,detail="Job is not awaiting a source")
- patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None})
- background_tasks.add_task(run_youtube_import,payload.job_id,payload.youtube_url)
- return {"job_id":payload.job_id,"status":"accepted"}
+ metadata=jobs[0].get("metadata") or {}
+ if not isinstance(metadata,dict): metadata={}
+ metadata["_worker_youtube_url"]=payload.youtube_url
+ patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None,"metadata":metadata})
+ return {"job_id":payload.job_id,"status":"accepted","message":"Saved to durable queue"}
