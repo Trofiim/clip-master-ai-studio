@@ -45,6 +45,7 @@ export default function Home() {
   const [authMessage,setAuthMessage] = useState('');
   const [authBusy,setAuthBusy] = useState(false);
   const [url,setUrl] = useState('');
+  const [sourceUrl,setSourceUrl] = useState('');
   const [count,setCount] = useState('5');
   const [duration,setDuration] = useState('30');
   const [ratio,setRatio] = useState('9:16');
@@ -126,6 +127,23 @@ export default function Home() {
     catch (error:any) { setAuthMessage(error?.message || 'Не удалось выйти.'); }
   }
 
+
+  async function importSource(job:Job) {
+    if (!session) return;
+    if (!sourceUrl.trim()) { setAuthMessage('Вставьте прямую HTTPS-ссылку на разрешённый видеофайл MP4.'); return; }
+    setAuthMessage('Отправляем исходник в облако…');
+    try {
+      const response = await fetch('/api/source/import', {
+        method:'POST',
+        headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.access_token}`},
+        body:JSON.stringify({jobId:job.id,sourceUrl:sourceUrl.trim()})
+      });
+      const data = await response.json();
+      setAuthMessage(data.message || (response.ok ? 'Импорт принят.' : 'Не удалось импортировать видео.'));
+      if (response.ok) { setSourceUrl(''); await refreshJobs(session.access_token); }
+    } catch { setAuthMessage('Не удалось связаться с облачным импортёром.'); }
+  }
+
   async function start() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!url.trim()) { setStatus('Вставьте ссылку на видео.'); return; }
@@ -200,9 +218,9 @@ export default function Home() {
         <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходное видео на YouTube ↗</a>
         <small>{new Date(job.created_at).toLocaleString()}</small>
         {job.status === 'awaiting_source' && <div className="source-actions">
-          <p className="muted">ИИ уже нашёл моменты. Для создания MP4 нужен исходный видеофайл, доступный облачному монтажёру на законном основании. Одна ссылка YouTube не предоставляет серверу файл для монтажа. Файл на телефон загружать не требуется.</p>
-        </div>}>Подключить Google Drive</button>
-          {job.source_drive_file_id && <button className="render-button" onClick={() => void renderJob(job)}>Создать MP4 в облаке</button>}
+          <p className="muted">Вставьте прямую HTTPS-ссылку на MP4, MOV или WebM, который вы загрузили сами или имеете право обрабатывать. Сервер скачает файл прямо в облако (лимит 500 МБ); на телефон ничего загружать не нужно. Ссылка YouTube здесь не подойдёт.</p>
+          <input className="url" type="url" placeholder="https://ваше-хранилище.example/video.mp4" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} />
+          <button className="render-button" onClick={() => void importSource(job)}>Загрузить видео в облако и создать клипы</button>
         </div>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
         {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div><a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a></div>)}
