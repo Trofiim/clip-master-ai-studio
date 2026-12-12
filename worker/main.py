@@ -191,7 +191,7 @@ def run_render(job_id):
      with open(subtitle_file,"w",encoding="utf-8") as subs:
       for number,(sub_start,sub_end,sub_text) in enumerate(selected,1):
        safe_text=sub_text.replace("-->","→")
-       subs.write(f"{number}\\n{srt_time(sub_start)} --> {srt_time(sub_end)}\\n{safe_text}\\n\\n")
+       subs.write(f"{number}\n{srt_time(sub_start)} --> {srt_time(sub_end)}\n{safe_text}\n\n")
      vf += f",subtitles=filename='{subtitle_file.as_posix()}':force_style='FontName=DejaVu Sans,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=110'"
     cmd=["ffmpeg","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
