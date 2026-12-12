@@ -8,10 +8,12 @@ from pydantic import BaseModel
 SUPABASE_URL=os.environ.get("SUPABASE_URL","").rstrip("/")
 SERVICE_KEY=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
 WORKER_SECRET=os.environ.get("RENDER_WORKER_SECRET","")
+TUNELIO_API_KEY=os.environ.get("TUNELIO_API_KEY","")
 BUCKET="clipmaster-media"
 app=FastAPI(title="ClipMaster FFmpeg Worker")
 class RenderRequest(BaseModel): job_id:str
 class ImportRequest(BaseModel): job_id:str; source_url:str
+class YoutubeRequest(BaseModel): job_id:str; youtube_url:str
 def headers(extra=None):
  if not SUPABASE_URL or not SERVICE_KEY: raise RuntimeError("Supabase credentials missing")
  h={"apikey":SERVICE_KEY}
@@ -99,6 +101,31 @@ def fetch_authorized_video(raw,dest):
    if total<1024: raise RuntimeError("Полученный файл слишком мал или пуст.")
    return
  raise RuntimeError("Не удалось получить видеофайл.")
+def run_youtube_import(job_id,youtube_url):
+ try:
+  if not TUNELIO_API_KEY: raise RuntimeError("На Render не задан TUNELIO_API_KEY.")
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status")
+  if not jobs or jobs[0].get("status")!="processing": return
+  user_id=jobs[0]["user_id"]
+  response=requests.get("https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
+  response.raise_for_status()
+  payload=response.json()
+  if payload.get("status")!="ok" or not payload.get("url"): raise RuntimeError("Tunelio не смог подготовить видео: "+str(payload.get("status") or "неизвестная ошибка"))
+  download_url=str(payload["url"])
+  parsed=safe_public_url(download_url)
+  if parsed.hostname not in ("tunelio.dev","www.tunelio.dev") and not parsed.hostname.endswith(".tunelio.dev"):
+   raise RuntimeError("Tunelio вернул ссылку на неожиданный домен.")
+  with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
+   source=Path(tmp)/"source-video.mp4"
+   fetch_authorized_video(download_url,str(source))
+   storage_path=f"{user_id}/{job_id}/source-upload.mp4"
+   upload(storage_path,source)
+  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
+  run_render(job_id)
+ except Exception as exc:
+  try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
+  except Exception: pass
+
 def run_import(job_id,source_url):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status")
@@ -194,4 +221,20 @@ def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker
  safe_public_url(payload.source_url)
  patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None})
  background_tasks.add_task(run_import,payload.job_id,payload.source_url)
+ return {"job_id":payload.job_id,"status":"accepted"}
+
+@app.post("/youtube")
+def import_youtube(payload:YoutubeRequest,background_tasks:BackgroundTasks,x_worker_secret:str=Header(default="")):
+ if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET: raise HTTPException(status_code=401,detail="Unauthorized")
+ if not TUNELIO_API_KEY: raise HTTPException(status_code=503,detail="Tunelio API key is not configured")
+ if len(payload.job_id)>64 or len(payload.youtube_url)>2048: raise HTTPException(status_code=400,detail="Invalid request")
+ parsed=urlparse(payload.youtube_url)
+ host=(parsed.hostname or "").lower()
+ if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtu.be" or host.endswith(".youtu.be")):
+  raise HTTPException(status_code=400,detail="A valid YouTube URL is required")
+ jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status")
+ if not jobs: raise HTTPException(status_code=404,detail="Job not found")
+ if jobs[0].get("status") not in ("awaiting_source","failed"): raise HTTPException(status_code=409,detail="Job is not awaiting a source")
+ patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None})
+ background_tasks.add_task(run_youtube_import,payload.job_id,payload.youtube_url)
  return {"job_id":payload.job_id,"status":"accepted"}
