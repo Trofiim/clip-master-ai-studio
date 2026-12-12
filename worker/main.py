@@ -1,4 +1,5 @@
-import os,tempfile,subprocess,json
+import os,tempfile,subprocess,json,socket,ipaddress
+from urllib.parse import urlparse
 from pathlib import Path
 import requests
 import gdown
@@ -10,6 +11,7 @@ WORKER_SECRET=os.environ.get("RENDER_WORKER_SECRET","")
 BUCKET="clipmaster-media"
 app=FastAPI(title="ClipMaster FFmpeg Worker")
 class RenderRequest(BaseModel): job_id:str
+class ImportRequest(BaseModel): job_id:str; source_url:str
 def headers(extra=None):
  if not SUPABASE_URL or not SERVICE_KEY: raise RuntimeError("Supabase credentials missing")
  h={"apikey":SERVICE_KEY}
@@ -55,6 +57,64 @@ def video_filter(ratio):
  if ratio=="9:16":return "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2"
  if ratio=="1:1":return "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2"
  return "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2"
+
+def safe_public_url(raw):
+ try:
+  parsed=urlparse(raw)
+  if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password: raise ValueError()
+  host=parsed.hostname.lower()
+  if host in ("localhost",) or host.endswith((".localhost",".local",".internal")): raise ValueError()
+  addresses=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+  if not addresses: raise ValueError()
+  for item in addresses:
+   ip=ipaddress.ip_address(item[4][0])
+   if not ip.is_global: raise ValueError()
+  return parsed
+ except Exception:
+  raise RuntimeError("Разрешены только публичные HTTPS-ссылки на прямой видеофайл.")
+def fetch_authorized_video(raw,dest):
+ current=raw
+ for redirect in range(4):
+  parsed=safe_public_url(current)
+  with requests.get(current,stream=True,timeout=(15,60),allow_redirects=False,headers={"User-Agent":"ClipMasterCloudImporter/1.0"}) as response:
+   if response.is_redirect:
+    location=response.headers.get("Location")
+    if not location or redirect==3: raise RuntimeError("Слишком много перенаправлений источника.")
+    from urllib.parse import urljoin
+    current=urljoin(current,location)
+    continue
+   response.raise_for_status()
+   ctype=response.headers.get("Content-Type","").split(";")[0].lower()
+   if ctype not in ("video/mp4","video/quicktime","video/webm","application/octet-stream"):
+    raise RuntimeError("По ссылке не найден поддерживаемый видеофайл (MP4, MOV или WebM).")
+   length=int(response.headers.get("Content-Length") or 0)
+   if length>500*1024*1024: raise RuntimeError("Видео превышает лимит 500 МБ.")
+   total=0
+   with open(dest,"wb") as out:
+    for block in response.iter_content(1024*1024):
+     if not block: continue
+     total+=len(block)
+     if total>500*1024*1024: raise RuntimeError("Видео превышает лимит 500 МБ.")
+     out.write(block)
+   if total<1024: raise RuntimeError("Полученный файл слишком мал или пуст.")
+   return
+ raise RuntimeError("Не удалось получить видеофайл.")
+def run_import(job_id,source_url):
+ try:
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status")
+  if not jobs or jobs[0].get("status")!="processing": return
+  user_id=jobs[0]["user_id"]
+  with tempfile.TemporaryDirectory(prefix="clipmaster-import-") as tmp:
+   source=Path(tmp)/"source-video"
+   fetch_authorized_video(source_url,str(source))
+   storage_path=f"{user_id}/{job_id}/source-upload.mp4"
+   upload(storage_path,source)
+  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
+  run_render(job_id)
+ except Exception as exc:
+  try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
+  except Exception: pass
+
 @app.get("/health")
 def health():return {"ok":True,"service":"clipmaster-ffmpeg-worker"}
 def run_render(job_id):
@@ -122,4 +182,16 @@ def render(payload:RenderRequest,background_tasks:BackgroundTasks,x_worker_secre
  if not jobs:raise HTTPException(status_code=404,detail="Job not found")
  if jobs[0].get("status")!="processing":raise HTTPException(status_code=409,detail="Job is not queued")
  background_tasks.add_task(run_render,payload.job_id)
+ return {"job_id":payload.job_id,"status":"accepted"}
+
+@app.post("/import")
+def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker_secret:str=Header(default="")):
+ if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET: raise HTTPException(status_code=401,detail="Unauthorized")
+ if len(payload.job_id)>64 or len(payload.source_url)>4096: raise HTTPException(status_code=400,detail="Invalid request")
+ jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status")
+ if not jobs: raise HTTPException(status_code=404,detail="Job not found")
+ if jobs[0].get("status") not in ("awaiting_source","failed"): raise HTTPException(status_code=409,detail="Job is not awaiting a source")
+ safe_public_url(payload.source_url)
+ patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None})
+ background_tasks.add_task(run_import,payload.job_id,payload.source_url)
  return {"job_id":payload.job_id,"status":"accepted"}
