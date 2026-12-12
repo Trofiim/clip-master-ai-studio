@@ -59,7 +59,7 @@ def video_filter(ratio):
 def health():return {"ok":True,"service":"clipmaster-ffmpeg-worker"}
 def run_render(job_id):
  try:
-  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id")
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
   if not jobs:return
   job=jobs[0];src=job.get("source_storage_path");drive_id=job.get("source_drive_file_id")
   if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128)):
@@ -80,7 +80,33 @@ def run_render(job_id):
     start=max(0,float(clip["start_seconds"]));duration=float(clip["end_seconds"])-start
     if duration<=0 or duration>240:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     out=root/(clip["id"]+".mp4")
-    cmd=["ffmpeg","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",video_filter(job.get("aspect_ratio","9:16")),"-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
+    # Burn in available YouTube caption segments, synchronized to this clip.
+    caption_segments=(job.get("metadata") or {}).get("captionSegments") or []
+    selected=[]
+    for segment in caption_segments:
+     try:
+      seg_start=max(0.0,float(segment.get("start_seconds",0)))
+      seg_end=seg_start+max(0.0,float(segment.get("duration_seconds",0)))
+      text=str(segment.get("text") or "").replace("\\n"," ").strip()
+      if text and seg_end>start and seg_start<start+duration:
+       selected.append((max(0.0,seg_start-start),min(duration,seg_end-start),text))
+     except (TypeError,ValueError,AttributeError):
+      continue
+    vf=video_filter(job.get("aspect_ratio","9:16"))
+    if selected:
+     subtitle_file=root/(clip["id"]+".srt")
+     def srt_time(value):
+      millis=max(0,int(round(value*1000)))
+      hours,millis=divmod(millis,3600000)
+      minutes,millis=divmod(millis,60000)
+      seconds,millis=divmod(millis,1000)
+      return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+     with open(subtitle_file,"w",encoding="utf-8") as subs:
+      for number,(sub_start,sub_end,sub_text) in enumerate(selected,1):
+       safe_text=sub_text.replace("-->","→")
+       subs.write(f"{number}\\n{srt_time(sub_start)} --> {srt_time(sub_end)}\\n{safe_text}\\n\\n")
+     vf += f",subtitles=filename='{subtitle_file.as_posix()}':force_style='FontName=DejaVu Sans,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=110'"
+    cmd=["ffmpeg","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
     if result.returncode or not out.exists() or out.stat().st_size==0:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     path=f"{job['user_id']}/{job_id}/{clip['id']}.mp4";upload(path,out)
