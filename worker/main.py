@@ -85,9 +85,10 @@ def upload_source_in_parts(source,user_id,job_id):
  upload_manifest(manifest_path,{"version":1,"size":size,"chunks":chunks})
  return manifest_path
 def video_filter(ratio):
- if ratio=="9:16":return "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2"
- if ratio=="1:1":return "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2"
- return "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2"
+ # 720p output keeps peak memory within Render's 512 MiB free-instance limit.
+ if ratio=="9:16":return "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2"
+ if ratio=="1:1":return "scale=720:720:force_original_aspect_ratio=decrease,pad=720:720:(ow-iw)/2:(oh-ih)/2"
+ return "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2"
 
 def safe_public_url(raw):
  try:
@@ -191,7 +192,14 @@ def recover_pending_jobs():
      _worker_active.add(job_id)
     try:
      metadata=job.get("metadata") or {}
-     youtube_url=metadata.get("_worker_youtube_url") if isinstance(metadata,dict) else None
+     if not isinstance(metadata,dict): metadata={}
+     attempts=int(metadata.get("_worker_attempts") or 0)
+     if attempts>=3:
+      patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Обработка остановлена после 3 аварийных попыток. Исходник сохранён; можно повторить задачу после исправления лимита ресурсов."})
+      continue
+     metadata["_worker_attempts"]=attempts+1
+     patch(f"video_jobs?id=eq.{job_id}",{"metadata":metadata})
+     youtube_url=metadata.get("_worker_youtube_url")
      if job.get("source_storage_path") or job.get("source_drive_file_id"):
       run_render(job_id)
      elif youtube_url:
@@ -259,7 +267,7 @@ def run_render(job_id):
        safe_text=sub_text.replace("-->","→")
        subs.write(f"{number}\n{srt_time(sub_start)} --> {srt_time(sub_end)}\n{safe_text}\n\n")
      vf += f",subtitles=filename='{subtitle_file.as_posix()}':force_style='FontName=DejaVu Sans,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=110'"
-    cmd=["ffmpeg","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-preset","veryfast","-crf","23","-c:a","aac","-b:a","128k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
+    cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
     if result.returncode or not out.exists() or out.stat().st_size==0:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     path=f"{job['user_id']}/{job_id}/{clip['id']}.mp4";upload(path,out)
