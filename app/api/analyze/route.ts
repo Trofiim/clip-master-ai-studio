@@ -551,6 +551,13 @@ export async function POST(req: Request) {
       timecodesFromCaptions: true,
       transcriptSegments: transcript.segments.length,
       transcriptLength: transcript.text.length,
+      // Keep timestamped caption segments in job metadata so the cloud renderer
+      // can burn subtitles into each selected clip without a second transcript API.
+      captionSegments: transcript.segments.slice(0, 5000).map((segment) => ({
+        text: String(segment.text || '').slice(0, 500),
+        start_seconds: Math.max(0, Number(segment.start_seconds) || 0),
+        duration_seconds: Math.max(0, Number(segment.duration_seconds) || 0),
+      })),
       sourceStatus: 'awaiting_authorized_media',
       aiProvider: 'AI Horde',
       aiHordeRequestId: hordePayload.id,
