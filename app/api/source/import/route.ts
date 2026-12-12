@@ -26,8 +26,6 @@ export async function POST(req: Request) {
     if(!['awaiting_source','failed'].includes(job.status)) return NextResponse.json({message:'Задание уже обрабатывается или завершено.'},{status:409});
     const worker=process.env.RENDER_WORKER_URL,secret=process.env.RENDER_WORKER_SECRET;
     if(!worker||!secret) return NextResponse.json({message:'Облачный импортёр ещё не настроен на сервере.'},{status:503});
-    const {error:updateError}=await sb.from('video_jobs').update({status:'processing',error_message:null}).eq('id',jobId).eq('user_id',auth.user.id);
-    if(updateError) return NextResponse.json({message:'Не удалось поставить импорт в очередь.'},{status:500});
     try {
       const response=await fetch(worker.replace(/\/$/,'')+'/import',{method:'POST',headers:{'Content-Type':'application/json','X-Worker-Secret':secret},body:JSON.stringify({job_id:jobId,source_url:sourceUrl}),signal:AbortSignal.timeout(20000)});
       if(!response.ok) throw new Error('worker rejected');
