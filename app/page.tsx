@@ -30,7 +30,7 @@ const statusLabel: Record<string,string> = {
   queued: 'В очереди',
   reading_captions: 'Получаем субтитры',
   analyzing: 'AI анализирует (бесплатная очередь)',
-  awaiting_source: 'Моменты сохранены · ждём исходный файл с разрешением',
+  awaiting_source: 'Анализ завершён · нужен разрешённый исходник для MP4',
   processing: 'Создаём клипы',
   ready: 'Готово',
   failed: 'Ошибка',
@@ -126,75 +126,6 @@ export default function Home() {
     catch (error:any) { setAuthMessage(error?.message || 'Не удалось выйти.'); }
   }
 
-  async function uploadSource(job: Job, file?: File) {
-    if (!session || !file) return;
-    if (!file.type.startsWith('video/')) { setAuthMessage('Выберите видеофайл.'); return; }
-    const maxFileSize = 500 * 1024 * 1024;
-    if (file.size > maxFileSize) { setAuthMessage('Файл больше 500 МБ. Уменьшите размер видео или выберите другой файл.'); return; }
-    setAuthMessage('Подготавливаем видео к загрузке в облако…');
-    try {
-      const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
-      const basePath = session.user.id + '/' + job.id + '/';
-      const manifestPath = basePath + 'source.manifest.json';
-      const client = getSupabaseBrowserClient();
-      const bucket = client.storage.from('clipmaster-media');
-      const chunkSize = 40 * 1024 * 1024;
-      const totalChunks = Math.ceil(file.size / chunkSize);
-      for (let index = 0; index < totalChunks; index++) {
-        const start = index * chunkSize;
-        const end = Math.min(start + chunkSize, file.size);
-        const part = file.slice(start, end, 'application/octet-stream');
-        const partPath = basePath + 'source.parts/part-' + String(index).padStart(5, '0');
-        setAuthMessage('Загружаем часть ' + (index + 1) + ' из ' + totalChunks + '…');
-        const { error: partError } = await bucket.upload(partPath, part, { upsert: true, contentType: 'application/octet-stream' });
-        if (partError) throw partError;
-      }
-      const manifest = {
-        version: 1,
-        original_name: file.name,
-        extension: ext,
-        content_type: file.type,
-        size: file.size,
-        chunk_size: chunkSize,
-        chunks: Array.from({ length: totalChunks }, (_, index) =>
-          basePath + 'source.parts/part-' + String(index).padStart(5, '0')
-        )
-      };
-      const { error: manifestError } = await bucket.upload(
-        manifestPath,
-        new Blob([JSON.stringify(manifest)], { type: 'application/json' }),
-        { upsert: true, contentType: 'application/json' }
-      );
-      if (manifestError) throw manifestError;
-      const { error: updateError } = await client.from('video_jobs').update({ source_storage_path: manifestPath }).eq('id', job.id).eq('user_id', session.user.id);
-      if (updateError) throw updateError;
-      setAuthMessage('Исходник сохранён в приватном облаке.');
-      await refreshJobs(session.access_token);
-    } catch (error: any) { setAuthMessage(error?.message || 'Не удалось загрузить исходник.'); }
-  }
-  async function connectDriveSource(job: Job, driveUrl: string) {
-    if (!session) return;
-    setAuthMessage('Сохраняем ссылку Google Drive…');
-    try {
-      const response = await fetch('/api/source/drive', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
-        body: JSON.stringify({ jobId: job.id, driveUrl })
-      });
-      const data = await response.json();
-      setAuthMessage(data.message || 'Источник Google Drive сохранён.');
-      if (response.ok) await refreshJobs(session.access_token);
-    } catch { setAuthMessage('Не удалось сохранить ссылку Google Drive.'); }
-  }
-  async function renderJob(job: Job) {
-    if (!session) return;
-    setAuthMessage('Отправляем задание облачному FFmpeg…');
-    try {
-      const response = await fetch('/api/render', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ jobId: job.id }) });
-      const data = await response.json(); setAuthMessage(data.message || 'Запрос на монтаж отправлен.');
-      await refreshJobs(session.access_token);
-    } catch { setAuthMessage('Не удалось связаться с облачным рендерером.'); }
-  }
   async function start() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!url.trim()) { setStatus('Вставьте ссылку на видео.'); return; }
@@ -269,19 +200,12 @@ export default function Home() {
         <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходное видео на YouTube ↗</a>
         <small>{new Date(job.created_at).toLocaleString()}</small>
         {job.status === 'awaiting_source' && <div className="source-actions">
-          <label className="source-file">Ссылка на исходное видео в Google Drive
-            <input type="url" placeholder="https://drive.google.com/file/d/..." id={'drive-' + job.id} />
-          </label>
-          <p className="muted">В Google Drive откройте доступ «Все, у кого есть ссылка — Читатель». Скачивать файл на устройство не нужно.</p>
-          <button className="render-button" onClick={() => {
-            const field = document.getElementById('drive-' + job.id) as HTMLInputElement | null;
-            if (field?.value.trim()) void connectDriveSource(job, field.value.trim());
-            else setAuthMessage('Вставьте ссылку Google Drive.');
-          }}>Подключить Google Drive</button>
+          <p className="muted">ИИ уже нашёл моменты. Для создания MP4 нужен исходный видеофайл, доступный облачному монтажёру на законном основании. Одна ссылка YouTube не предоставляет серверу файл для монтажа. Файл на телефон загружать не требуется.</p>
+        </div>}>Подключить Google Drive</button>
           {job.source_drive_file_id && <button className="render-button" onClick={() => void renderJob(job)}>Создать MP4 в облаке</button>}
         </div>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
-        {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>)}
+        {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div><a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a></div>)}
       </article>)}
     </section>
     <section className="features">
