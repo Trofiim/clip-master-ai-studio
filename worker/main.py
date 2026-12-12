@@ -55,6 +55,35 @@ def upload(path,source):
  with open(source,"rb") as data:
   r=requests.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{path}",headers=headers({"Content-Type":"video/mp4","x-upsert":"true"}),data=data,timeout=300)
  r.raise_for_status()
+def upload_manifest(path,payload):
+ body=json.dumps(payload,separators=(",",":")).encode("utf-8")
+ r=requests.post(f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{path}",headers=headers({"Content-Type":"video/mp4","x-upsert":"true"}),data=body,timeout=120)
+ r.raise_for_status()
+def upload_source_in_parts(source,user_id,job_id):
+ size=source.stat().st_size
+ part_size=40*1024*1024
+ max_parts=13
+ if size<=0: raise RuntimeError("Tunelio вернул пустой видеофайл.")
+ if size>part_size*max_parts: raise RuntimeError("Видео превышает облачный лимит 520 МБ.")
+ chunks=[]
+ with open(source,"rb") as src:
+  index=0
+  while True:
+   block=src.read(part_size)
+   if not block: break
+   part_path=f"{user_id}/{job_id}/source.parts/part-{index:02d}.mp4"
+   with tempfile.NamedTemporaryFile(prefix="clipmaster-part-",suffix=".mp4",delete=False) as tmp:
+    tmp.write(block)
+    tmp_path=tmp.name
+   try: upload(part_path,tmp_path)
+   finally:
+    try: os.unlink(tmp_path)
+    except OSError: pass
+   chunks.append(part_path)
+   index+=1
+ manifest_path=f"{user_id}/{job_id}/source.manifest.json"
+ upload_manifest(manifest_path,{"version":1,"size":size,"chunks":chunks})
+ return manifest_path
 def video_filter(ratio):
  if ratio=="9:16":return "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2"
  if ratio=="1:1":return "scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1080:(ow-iw)/2:(oh-ih)/2"
@@ -118,8 +147,7 @@ def run_youtube_import(job_id,youtube_url):
   with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
    source=Path(tmp)/"source-video.mp4"
    fetch_authorized_video(download_url,str(source))
-   storage_path=f"{user_id}/{job_id}/source-upload.mp4"
-   upload(storage_path,source)
+   storage_path=upload_source_in_parts(source,user_id,job_id)
   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
   run_render(job_id)
  except Exception as exc:
