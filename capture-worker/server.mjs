@@ -161,8 +161,9 @@ async function recordYoutubeClip(videoId, startSeconds, durationSeconds) {
       throw new Error('The player did not provide a decoded video frame. Player state: ' + JSON.stringify(state));
     }
 
-    await cdp.send('Page.stopScreenRecording');
+    const stopped = await cdp.send('Page.stopScreenRecording');
     recordingStarted = false;
+    if (stopped && stopped.stream) streamHandle = stopped.stream;
 
     const mp4 = await readRecording(cdp, streamHandle);
     if (mp4.length < 1024 || mp4.subarray(4, 8).toString('ascii') !== 'ftyp') {
@@ -210,8 +211,9 @@ async function probeRecording() {
     handle = started.stream;
     recordingStarted = true;
     await page.waitForTimeout(1000);
-    await cdp.send('Page.stopScreenRecording');
+    const stopped = await cdp.send('Page.stopScreenRecording');
     recordingStarted = false;
+    if (stopped && stopped.stream) handle = stopped.stream;
     const mp4 = await readRecording(cdp, handle);
     return {
       ok: mp4.length > 1024 && mp4.subarray(4, 8).toString('ascii') === 'ftyp',
