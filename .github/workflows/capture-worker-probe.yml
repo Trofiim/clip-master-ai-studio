@@ -1,0 +1,71 @@
+name: Chromium capture prototype probe
+
+on:
+  push:
+    branches:
+      - prototype/chromium-capture
+    paths:
+      - "capture-worker/**"
+      - ".github/workflows/capture-worker-probe.yml"
+  workflow_dispatch:
+
+jobs:
+  chromium-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout prototype branch
+        uses: actions/checkout@v4
+
+      - name: Build isolated capture container
+        run: docker build -f capture-worker/Dockerfile -t clipmaster-capture-probe .
+
+      - name: Verify Chromium screen recording and MP4 stream
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d \
+            --name clipmaster-capture-probe \
+            --shm-size=1gb \
+            -e PORT=10000 \
+            -e CAPTURE_TEST_KEY=github-actions-probe-only \
+            -p 10000:10000 \
+            clipmaster-capture-probe
+
+          cleanup() {
+            docker logs clipmaster-capture-probe || true
+            docker rm -f clipmaster-capture-probe >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:10000/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "Capture container did not become healthy."
+            exit 1
+          fi
+
+          curl --silent --show-error --fail \
+            -X POST \
+            -H "x-capture-test-key: github-actions-probe-only" \
+            http://127.0.0.1:10000/probe \
+            -o /tmp/capture-probe.json
+
+          cat /tmp/capture-probe.json
+
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync("/tmp/capture-probe.json", "utf8"));
+            if (result.ok !== true || result.signature !== "ftyp" || result.bytes < 1024) {
+              console.error("Chromium recording probe failed:", result);
+              process.exit(1);
+            }
+            console.log("Chromium recording probe passed:", result);
+          '
