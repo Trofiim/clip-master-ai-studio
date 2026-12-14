@@ -69,3 +69,33 @@ jobs:
             }
             console.log("Chromium recording probe passed:", result);
           '
+
+          echo "Testing a short capture from the embedded YouTube player..."
+          curl --silent --show-error --fail \
+            -X POST \
+            -H "x-capture-test-key: github-actions-probe-only" \
+            -H "content-type: application/json" \
+            --data '{"videoUrl":"https://www.youtube.com/watch?v=OHOpb2fS-cM","startSeconds":15,"durationSeconds":12}' \
+            http://127.0.0.1:10000/capture \
+            -o /tmp/clipmaster-youtube-capture.mp4
+
+          docker cp /tmp/clipmaster-youtube-capture.mp4 clipmaster-capture-probe:/tmp/clipmaster-youtube-capture.mp4
+          docker exec clipmaster-capture-probe ffprobe -v error \
+            -show_entries format=duration:stream=codec_type,codec_name,width,height \
+            -of json /tmp/clipmaster-youtube-capture.mp4 > /tmp/clipmaster-youtube-capture-probe.json
+
+          cat /tmp/clipmaster-youtube-capture-probe.json
+
+          node -e '
+            const fs = require("node:fs");
+            const result = JSON.parse(fs.readFileSync("/tmp/clipmaster-youtube-capture-probe.json", "utf8"));
+            const streams = result.streams || [];
+            const video = streams.find(stream => stream.codec_type === "video");
+            const audio = streams.find(stream => stream.codec_type === "audio");
+            const duration = Number(result.format?.duration || 0);
+            if (!video || !audio || duration < 5) {
+              console.error("YouTube capture must contain a real video stream, audio stream, and at least 5 seconds:", result);
+              process.exit(1);
+            }
+            console.log("YouTube player screen capture passed:", { video, audio, duration });
+          '
