@@ -71,13 +71,19 @@ jobs:
           '
 
           echo "Testing a short capture from the embedded YouTube player..."
-          curl --silent --show-error --fail \
+          capture_status=$(curl --silent --show-error -w '%{http_code}' \
             -X POST \
             -H "x-capture-test-key: github-actions-probe-only" \
             -H "content-type: application/json" \
             --data '{"videoUrl":"https://www.youtube.com/watch?v=OHOpb2fS-cM","startSeconds":15,"durationSeconds":12}' \
             http://127.0.0.1:10000/capture \
-            -o /tmp/clipmaster-youtube-capture.mp4
+            -o /tmp/clipmaster-youtube-capture-response)
+          if [ "$capture_status" != "200" ]; then
+            echo "YouTube capture returned HTTP $capture_status"
+            cat /tmp/clipmaster-youtube-capture-response
+            exit 1
+          fi
+          mv /tmp/clipmaster-youtube-capture-response /tmp/clipmaster-youtube-capture.mp4
 
           docker cp /tmp/clipmaster-youtube-capture.mp4 clipmaster-capture-probe:/tmp/clipmaster-youtube-capture.mp4
           docker exec clipmaster-capture-probe ffprobe -v error \
