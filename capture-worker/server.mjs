@@ -94,6 +94,29 @@ async function recordYoutubeClip(videoId, startSeconds, durationSeconds) {
     page.setDefaultTimeout(25000);
     page.setDefaultNavigationTimeout(45000);
 
+    const playerDiagnostics = { failedRequests: [], badResponses: [], consoleErrors: [], pageErrors: [] };
+    page.on('requestfailed', request => {
+      if (/youtube|googlevideo|ytimg/i.test(request.url()) && playerDiagnostics.failedRequests.length < 20) {
+        playerDiagnostics.failedRequests.push({
+          url: request.url().slice(0, 300),
+          error: request.failure()?.errorText || 'request failed'
+        });
+      }
+    });
+    page.on('response', response => {
+      if (response.status() >= 400 && /youtube|googlevideo|ytimg/i.test(response.url()) && playerDiagnostics.badResponses.length < 20) {
+        playerDiagnostics.badResponses.push({ status: response.status(), url: response.url().slice(0, 300) });
+      }
+    });
+    page.on('console', message => {
+      if (message.type() === 'error' && playerDiagnostics.consoleErrors.length < 15) {
+        playerDiagnostics.consoleErrors.push(message.text().slice(0, 300));
+      }
+    });
+    page.on('pageerror', error => {
+      if (playerDiagnostics.pageErrors.length < 10) playerDiagnostics.pageErrors.push(error.message.slice(0, 300));
+    });
+
     const playerUrl = 'https://www.youtube.com/embed/' +
       encodeURIComponent(videoId) +
       '?autoplay=0&controls=1&playsinline=1&rel=0&start=' +
@@ -101,10 +124,34 @@ async function recordYoutubeClip(videoId, startSeconds, durationSeconds) {
 
     await page.goto(playerUrl, { waitUntil: 'domcontentloaded' });
 
-    await page.waitForFunction(() => {
-      const video = document.querySelector('video');
-      return Boolean(video && video.readyState >= 2 && Number.isFinite(video.duration));
-    }, null, { timeout: 35000 });
+    try {
+      await page.waitForFunction(() => {
+        const video = document.querySelector('video');
+        return Boolean(video && video.readyState >= 2 && Number.isFinite(video.duration));
+      }, null, { timeout: 35000 });
+    } catch (waitError) {
+      const pageState = await page.evaluate(() => {
+        const video = document.querySelector('video');
+        return {
+          title: document.title,
+          bodyText: (document.body?.innerText || '').slice(0, 1800),
+          video: video ? {
+            readyState: video.readyState,
+            networkState: video.networkState,
+            duration: Number.isFinite(video.duration) ? video.duration : null,
+            errorCode: video.error?.code || null,
+            errorMessage: video.error?.message || null,
+            currentSrc: video.currentSrc || '',
+            paused: video.paused
+          } : null,
+          iframeCount: document.querySelectorAll('iframe').length
+        };
+      }).catch(error => ({ evaluationError: error.message }));
+      throw new Error('YouTube player readiness timeout. Diagnostics: ' + JSON.stringify({
+        pageState,
+        playerDiagnostics
+      }).slice(0, 7000));
+    }
 
     const initial = await page.evaluate(() => {
       const video = document.querySelector('video');
