@@ -55,7 +55,7 @@ function decodeXml(value) {
   return String(value || '')
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'").replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 }
 
@@ -76,7 +76,7 @@ async function discoverChannelVideos(channelId, maxResults = 10) {
   if (!response.ok) throw new Error('YouTube public channel feed returned HTTP ' + response.status + '.');
   const xml = await response.text();
   if (!xml.includes('<feed')) throw new Error('YouTube returned an unexpected channel feed response.');
-  const entries = [...xml.matchAll(/<entry>([\\s\\S]*?)<\\/entry>/g)].slice(0, Math.max(1, Math.min(20, maxResults)));
+  const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, Math.max(1, Math.min(20, maxResults)));
   return entries.map(([_, entry]) => {
     const videoId = xmlTag(entry, 'yt:videoId');
     return {
