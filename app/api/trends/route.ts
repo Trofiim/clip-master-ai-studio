@@ -37,25 +37,31 @@ function tokens(value:string) {
 }
 
 function nicheMatch(title:string,niche:NicheInput) {
-  const hay=tokens(title);
+  const normalized=String(title||'').toLocaleLowerCase();
+  const hay=tokens(normalized);
   const words=tokens(String(niche.name||''));
-  if (!words.length) return 0;
-  const matches=words.filter(word=>hay.includes(word)).length;
-  if (matches) return Math.min(1,matches/Math.min(words.length,3));
   const aliases:Record<string,string[]> = {
-    podcasts:['podcast','interview','интервью','подкаст','разговор'],
-    humor:['comedy','funny','юмор','смешное','развлечения'],
-    technology:['technology','tech','ai','искусственный','технологии','ии'],
-    business:['business','finance','money','бизнес','финансы','деньги'],
-    gaming:['gaming','game','игры','гейминг','киберспорт'],
-    sport:['sports','football','basketball','спорт','футбол'],
-    psychology:['psychology','mental','психология','саморазвитие'],
-    news:['news','breaking','новости'],
-    cinema:['movie','film','series','кино','сериал'],
-    fitness:['fitness','workout','health','фитнес','тренировка','здоровье'],
+    podcasts:['podcast','podcasts','interview','interviews','conversation','talk','show','host','guest','подкаст','подкасты','интервью','разговор','беседа','ведущий','гость','шоу'],
+    humor:['comedy','comedian','funny','joke','jokes','prank','standup','entertainment','мем','мемы','юмор','смешное','прикол','приколы','комедия','комик','стендап','развлечения'],
+    technology:['technology','technologies','tech','artificial','intelligence','openai','chatgpt','robot','robotics','software',' гаджет','ai','искусственный','интеллект','технологии','технология','нейросеть','нейросети','ии','робот','гаджет'],
+    business:['business','finance','financial','money','market','markets','startup','investing','экономика','бизнес','финансы','деньги','рынок','инвестиции','стартап'],
+    gaming:['gaming','gamer','game','games','esports','twitch','игра','игры','гейминг','киберспорт','стример'],
+    sport:['sports','football','soccer','basketball','tennis','ufc','nba','спорт','футбол','баскетбол','теннис','бокс','мма'],
+    psychology:['psychology','mental','mindset','motivation','habits','психология','психолог','саморазвитие','мотивация','привычки','отношения'],
+    news:['news','breaking','election','politics','новости','события','выборы','политика'],
+    cinema:['movie','movies','film','films','series','trailer','actor','actress','кино','фильм','сериал','трейлер','актёр','актер','актриса'],
+    fitness:['fitness','workout','workouts','health','gym','training','фитнес','тренировка','тренировки','здоровье','спортзал','питание'],
   };
-  const candidates=aliases[String(niche.id||'')]||words;
-  return candidates.some(word=>hay.includes(word.toLowerCase()))?0.7:0;
+  const candidates=[...(aliases[String(niche.id||'')]||[]),...words];
+  if (!candidates.length) return 0;
+  const exact=candidates.filter(word=>hay.includes(word.toLocaleLowerCase())).length;
+  const partial=candidates.some(word=>word.length>=5 && normalized.includes(word.toLocaleLowerCase()));
+  if (exact>=2) return 1;
+  if (exact===1) return 0.82;
+  if (partial) return 0.68;
+  // Custom niches can match a multi-word title when at least one meaningful niche word appears.
+  const customHits=words.filter(word=>word.length>=4 && hay.some(token=>token.includes(word)||word.includes(token))).length;
+  return customHits ? Math.min(0.65,0.35+customHits*0.12) : 0;
 }
 
 function languageMatches(title:string, language:string) {
@@ -132,7 +138,7 @@ export async function POST(request:Request) {
     const unique=new Map<string,typeof trends[number]>();
     for(const item of trends){const key=item.title.toLowerCase();const old=unique.get(key);if(!old||item.score>old.score)unique.set(key,item);}
     const result=[...unique.values()].sort((a,b)=>b.score-a.score).slice(0,40);
-    return NextResponse.json({trends:result,source:'Google Trends RSS',region:region,checkedAt:new Date().toISOString(),message:result.length?'':'В выбранных нишах пока нет совпадений в текущей ленте Google Trends.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
+    return NextResponse.json({trends:result,source:'Google Trends RSS',region:region,checkedAt:new Date().toISOString(),message:result.length?'':'В текущих RSS-лентах Google Trends пока нет достаточно близких тем. Попробуй расширить язык, регион или период свежести.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
   } catch(error:any) {
     console.error('ClipMaster trends error:',error);
     return NextResponse.json({message:error?.message||'Ошибка поиска трендов.'},{status:500});
