@@ -33,7 +33,7 @@ function tag(xml:string,name:string) {
 }
 
 function tokens(value:string) {
-  return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').split(/\s+/).filter(x=>x.length>2);
+  return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').split(/\s+/).filter(x=>x.length>2 || x==='ai' || x==='ии');
 }
 
 function nicheMatch(title:string,niche:NicheInput) {
