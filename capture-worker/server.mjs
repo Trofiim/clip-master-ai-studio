@@ -51,6 +51,46 @@ function extractYoutubeId(raw) {
   return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : '';
 }
 
+function decodeXml(value) {
+  return String(value || '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+}
+
+function xmlTag(block, tag) {
+  const match = block.match(new RegExp('<' + tag + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + tag + '>'));
+  return match ? decodeXml(match[1].trim()) : '';
+}
+
+async function discoverChannelVideos(channelId, maxResults = 10) {
+  if (!/^UC[A-Za-z0-9_-]{22}$/.test(channelId)) {
+    throw new Error('channelId must be a valid YouTube channel ID (UC + 22 characters).');
+  }
+  const feedUrl = 'https://www.youtube.com/feeds/videos.xml?channel_id=' + encodeURIComponent(channelId);
+  const response = await fetch(feedUrl, {
+    headers: { 'user-agent': 'ClipMasterAI/1.0 (+public channel feed reader)', 'accept': 'application/atom+xml, application/xml, text/xml' },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw new Error('YouTube public channel feed returned HTTP ' + response.status + '.');
+  const xml = await response.text();
+  if (!xml.includes('<feed')) throw new Error('YouTube returned an unexpected channel feed response.');
+  const entries = [...xml.matchAll(/<entry>([\\s\\S]*?)<\\/entry>/g)].slice(0, Math.max(1, Math.min(20, maxResults)));
+  return entries.map(([_, entry]) => {
+    const videoId = xmlTag(entry, 'yt:videoId');
+    return {
+      videoId,
+      title: xmlTag(entry, 'title'),
+      channelId: xmlTag(entry, 'yt:channelId') || channelId,
+      author: xmlTag(entry, 'name'),
+      publishedAt: xmlTag(entry, 'published'),
+      updatedAt: xmlTag(entry, 'updated'),
+      url: videoId ? 'https://www.youtube.com/watch?v=' + videoId : ''
+    };
+  }).filter(item => /^[A-Za-z0-9_-]{11}$/.test(item.videoId));
+}
+
 async function readRecording(cdp, handle) {
   const chunks = [];
   let total = 0;
