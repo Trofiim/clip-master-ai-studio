@@ -15,7 +15,6 @@ type NicheInput = {
 };
 
 const REGION_CODES: Record<string,string> = {
-  'Весь мир':'US',
   'США':'US',
   'Великобритания':'GB',
   'Европа':'DE',
@@ -59,7 +58,17 @@ function nicheMatch(title:string,niche:NicheInput) {
   return candidates.some(word=>hay.includes(word.toLowerCase()))?0.7:0;
 }
 
-function languageMatches(title:string, language:string) {\n  if (!language || language==='Любой') return true;\n  const cyrillic=/[а-яё]/i.test(title);\n  if (language==='Русский') return cyrillic;\n  if (language==='Английский') return !cyrillic && /[a-z]/i.test(title);\n  if (language==='Немецкий') return /[äöüß]/i.test(title) || (!cyrillic && /\b(der|die|das|und|mit|für)\b/i.test(title));\n  if (language==='Испанский') return /[áéíóúñ¿¡]/i.test(title) || /\b(el|la|los|las|con|para|que)\b/i.test(title);\n  return true;\n}\n\nfunction trafficValue(raw:string) {
+function languageMatches(title:string, language:string) {
+  if (!language || language==='Любой') return true;
+  const cyrillic=/[а-яё]/i.test(title);
+  if (language==='Русский') return cyrillic;
+  if (language==='Английский') return !cyrillic && /[a-z]/i.test(title);
+  if (language==='Немецкий') return /[äöüß]/i.test(title) || (!cyrillic && /\b(der|die|das|und|mit|für)\b/i.test(title));
+  if (language==='Испанский') return /[áéíóúñ¿¡]/i.test(title) || /\b(el|la|los|las|con|para|que)\b/i.test(title);
+  return true;
+}
+
+function trafficValue(raw:string) {
   const n=Number(raw.replace(/[^0-9.]/g,''));
   if (!Number.isFinite(n)) return 0;
   if (/млн|million/i.test(raw)) return n*1_000_000;
@@ -74,7 +83,11 @@ export async function POST(request:Request) {
     if (!niches.length) return NextResponse.json({message:'Включи хотя бы одну нишу.'},{status:400});
 
     const region=String(body?.region||'Весь мир');
-    const regionCodes=[...new Set(niches.map(n=>REGION_CODES[String(n.region||'Весь мир')==='Весь мир'?region:String(n.region||region)]||'US'))];
+    const WORLD_CODES=['US','GB','DE','RU','BY','KZ'];
+    const regionCodes=[...new Set(niches.flatMap(n=>{
+      const selected=String(n.region||'Весь мир');
+      return selected==='Весь мир' ? (region==='Весь мир'?WORLD_CODES:[REGION_CODES[region]||'US']) : [REGION_CODES[selected]||'US'];
+    }))];
     const feedResponses=await Promise.all(regionCodes.map(async code=>{
       const response=await fetch('https://trends.google.com/trending/rss?geo='+encodeURIComponent(code),{headers:{'User-Agent':'Mozilla/5.0 ClipMasterAI/1.0','Accept':'application/rss+xml, application/xml, text/xml'},next:{revalidate:900}});
       if(!response.ok) throw new Error('Google Trends временно не отвечает ('+response.status+').');
@@ -90,13 +103,14 @@ export async function POST(request:Request) {
     }
 
     const now=Date.now();
-    const trends:Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl:string}>=[];
+    const trends:Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl:string;region:string}>=[];
     for (const niche of niches) {
       const maxAge=Math.max(1,Math.min(30,Number(niche.freshness)||7));
       const minTraffic=Math.max(0,Number(niche.minViews)||0);
       const nicheRegion=String(niche.region||'Весь мир');
-      const regionCode=REGION_CODES[nicheRegion==='Весь мир'?region:nicheRegion]||'US';
-      const items=parsedFeeds.get(regionCode)||[];
+      const selectedRegion=nicheRegion==='Весь мир'?region:nicheRegion;
+      const nicheCodes=selectedRegion==='Весь мир'?WORLD_CODES:[REGION_CODES[selectedRegion]||'US'];
+      const items=nicheCodes.flatMap(code=>(parsedFeeds.get(code)||[]).map(item=>({...item,feedRegion:code})));
       const language=niche.language&&niche.language!=='Любой'?String(niche.language):String(body?.language||'Любой');
       for (const item of items) {
         if(!languageMatches(item.title,language)) continue;
@@ -112,7 +126,7 @@ export async function POST(request:Request) {
         const priority=niche.priority==='Высокий'?10:niche.priority==='Низкий'?0:5;
         const score=Math.min(99,Math.round(35+match*30+freshnessScore*20+popularityScore*10+priority/2));
         const q=encodeURIComponent(item.title);
-        trends.push({title:item.title,traffic:item.traffic,published:item.published||'Дата не указана',url:item.url||'https://trends.google.com/trending?geo='+regionCode,niche:String(niche.name||'Другая'),score,videoUrl:'https://www.youtube.com/results?search_query='+q});
+        trends.push({title:item.title,traffic:item.traffic,published:item.published||'Дата не указана',url:item.url||'https://trends.google.com/trending?geo='+item.feedRegion,niche:String(niche.name||'Другая'),score,region:item.feedRegion,videoUrl:'https://www.youtube.com/results?search_query='+q});
       }
     }
     const unique=new Map<string,typeof trends[number]>();
