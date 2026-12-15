@@ -78,6 +78,37 @@ export default function Home() {
     }
   }, []);
 
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('clipmaster-trend-settings-v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed.niches)) setNiches(parsed.niches);
+        if (parsed.region) setTrendRegion(parsed.region);
+        if (parsed.language) setTrendLanguage(parsed.language);
+      }
+    } catch {}
+  }, []);
+
+  function saveTrendSettings() {
+    try {
+      window.localStorage.setItem('clipmaster-trend-settings-v1', JSON.stringify({niches,region:trendRegion,language:trendLanguage}));
+      setTrendSaved(true);
+      window.setTimeout(() => setTrendSaved(false), 2500);
+    } catch { setTrendSaved(false); }
+  }
+
+  function updateNiche(id:string, patch:Record<string,string|boolean>) {
+    setNiches(current => current.map(n => n.id===id ? {...n,...patch} : n));
+  }
+
+  function addCustomNiche() {
+    const name=customNiche.trim();
+    if (!name) return;
+    setNiches(current => [...current,{id:'custom-'+Date.now(),name,enabled:true,language:trendLanguage,region:trendRegion,minViews:'5000',freshness:'7',priority:'Средний'}]);
+    setCustomNiche('');
+  }
+
   const accessToken = useMemo(() => session?.access_token || '', [session?.access_token]);
 
   async function refreshJobs(token = accessToken) {
@@ -206,14 +237,14 @@ export default function Home() {
     <section className="panel">
       <div className="step"><span>01</span><div><h2>Источник видео</h2><p>Публичная ссылка YouTube с доступными субтитрами</p></div></div>
       <input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/>
-      <div className="step second"><span>02</span><div><h2>Настройки клипов</h2><p>Настрой результат</p></div></div>
+      <div className="step second"><span>03</span><div><h2>Настройки клипов</h2><p>Настрой результат</p></div></div>
       <div className="settings">
         <label>Количество клипов<select value={count} onChange={e=>setCount(e.target.value)}>{['3','5','10','15','20'].map(x=><option key={x}>{x}</option>)}</select></label>
         <label>Длительность<select value={duration} onChange={e=>setDuration(e.target.value)}>{['15','30','45','60','90'].map(x=><option key={x} value={x}>{x} секунд</option>)}</select></label>
         <label>Формат<select value={ratio} onChange={e=>setRatio(e.target.value)}><option>9:16</option><option>1:1</option><option>16:9</option></select></label>
         <label>Стиль<select value={style} onChange={e=>setStyle(e.target.value)}><option>Динамичный</option><option>Подкаст</option><option>Обучающий</option><option>Юмор</option><option>Драматичный</option></select></label>
       </div>
-      <div className="step second"><span>03</span><div><h2>Облачная библиотека</h2><p>Планы клипов хранятся в твоём аккаунте Supabase</p></div></div>
+      <div className="step second"><span>04</span><div><h2>Облачная библиотека</h2><p>Планы клипов хранятся в твоём аккаунте Supabase</p></div></div>
       <div className="platforms">
         <div><b>☁️ Supabase Storage</b><small>Приватное хранилище создано; MP4 появятся после подключения рендер-воркера.</small></div>
         <div><b>▶ YouTube Shorts</b><small>Подключение официальной публикации — следующий этап.</small></div>
@@ -224,7 +255,7 @@ export default function Home() {
     </section>
     {clips.length>0&&<section className="panel results"><h2>Найденные моменты</h2><p>Таймкоды сохранены в облаке. Перед созданием MP4 нужен источник видео, который разрешено обрабатывать.</p>{clips.map((c,i)=><article key={i}><h3>{i+1}. {c.title}</h3><b>{time(c.start_seconds)} – {time(c.end_seconds)}</b><p>{c.hook}</p><small>{c.reason}</small></article>)}</section>}
     <section className="panel history">
-      <div className="step"><span>04</span><div><h2>Мои задания</h2><p>История хранится в твоём аккаунте и доступна после входа.</p></div></div>
+      <div className="step"><span>05</span><div><h2>Мои задания</h2><p>История хранится в твоём аккаунте и доступна после входа.</p></div></div>
       {jobsBusy&&<p className="muted">Загружаем историю…</p>}
       {!jobsBusy && session && jobs.length===0&&<p className="muted">Пока нет сохранённых заданий.</p>}
       {!session&&<p className="muted">Войди, чтобы увидеть свою облачную библиотеку.</p>}
