@@ -74,7 +74,7 @@ export default function Home() {
   const [trendSaved,setTrendSaved] = useState(false);
   const [trendBusy,setTrendBusy] = useState(false);
   const [trendError,setTrendError] = useState('');
-  const [trendItems,setTrendItems] = useState<Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl?:string}>>([]);
+  const [trendItems,setTrendItems] = useState<Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl?:string;region?:string}>>([]);
   const time = (n:number) => {
     const s = Math.max(0,Math.round(Number(n)||0));
     return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
@@ -286,8 +286,8 @@ export default function Home() {
       <div className="add-niche"><input value={customNiche} onChange={e=>setCustomNiche(e.target.value)} placeholder="Добавить свою нишу, например: кулинария"/><button className="secondary-button" onClick={addCustomNiche} disabled={!customNiche.trim()}>Добавить нишу</button></div>
       <div className="trend-actions"><button onClick={saveTrendSettings}>Сохранить настройки ниш</button><button className="secondary-button" onClick={()=>void findTrends()} disabled={trendBusy}>{trendBusy?'Ищем тренды…':'Найти тренды по выбранным нишам'}</button></div>
       {trendSaved&&<div className="status">Настройки ниш сохранены.</div>}{trendError&&<div className="status">{trendError}</div>}
-      {trendItems.length>0&&<div className="trend-results"><h3>Обнаруженные трендовые темы</h3><p className="muted">Оценка отражает совпадение темы и свежесть сигнала, а не просмотры ролика.</p>{trendItems.map((item,i)=><article key={item.url+i}><div><b>{item.title}</b><span>{item.niche} · сигнал {item.score}/100</span></div><small>{(item.traffic ? 'Интерес: '+item.traffic+' · ' : '')+item.published}</small><a href={item.url} target="_blank" rel="noreferrer">Открыть источник ↗</a>{item.videoUrl&&<a href={item.videoUrl} target="_blank" rel="noreferrer">Найти видео на YouTube ↗</a>}</article>)}</div>}
-      <p className="muted niche-note">Трендовые темы поступают из Google Trends. Ссылки на ролики ищутся через официальный YouTube Data API при наличии API-ключа.</p>
+      {trendItems.length>0&&<div className="trend-results"><h3>Обнаруженные трендовые темы</h3><p className="muted">Оценка отражает совпадение темы и свежесть сигнала, а не просмотры ролика.</p>{trendItems.map((item,i)=><article key={item.url+i}><div><b>{item.title}</b><span>{item.niche} · {({US:'США',GB:'Великобритания',DE:'Германия',RU:'Россия',BY:'Беларусь',KZ:'Казахстан'} as Record<string,string>)[item.region||'']||item.region||'регион не указан'} · сигнал {item.score}/100</span></div><small>{(item.traffic ? 'Интерес: '+item.traffic+' · ' : '')+item.published}</small><a href={item.url} target="_blank" rel="noreferrer">Открыть источник ↗</a>{item.videoUrl&&<a href={item.videoUrl} target="_blank" rel="noreferrer">Найти видео на YouTube ↗</a>}</article>)}</div>}
+      <p className="muted niche-note">Трендовые темы и их поисковый интерес поступают из Google Trends. По кнопке можно открыть поиск YouTube по каждой теме. Статистика отдельных роликов появится после подключения YouTube Data API.</p>
     </section>
     <section className="panel">
       <div className="step"><span>01</span><div><h2>Источник видео</h2><p>Публичная ссылка YouTube с доступными субтитрами</p></div></div>
