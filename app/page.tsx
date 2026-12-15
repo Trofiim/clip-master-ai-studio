@@ -14,7 +14,8 @@ type Clip = {
   reason: string;
   status?: string;
 };
-type Niche = { id:string; name:string; enabled:boolean; language:string; region:string; minViews:string; freshness:string; priority:string; };\ntype Job = {
+type Niche = { id:string; name:string; enabled:boolean; language:string; region:string; minViews:string; freshness:string; priority:string; };
+type Job = {
   id: string;
   source_url: string;
   status: string;
@@ -55,10 +56,36 @@ export default function Home() {
   const [clips,setClips] = useState<Clip[]>([]);
   const [jobs,setJobs] = useState<Job[]>([]);
   const [jobsBusy,setJobsBusy] = useState(false);
+  const [niches,setNiches] = useState<Niche[]>([
+    {id:'podcasts',name:'Интервью и подкасты',enabled:true,language:'Любой',region:'Весь мир',minViews:'10000',freshness:'7',priority:'Высокий'},
+    {id:'humor',name:'Юмор и развлечения',enabled:true,language:'Любой',region:'Весь мир',minViews:'20000',freshness:'3',priority:'Высокий'},
+    {id:'technology',name:'Технологии и ИИ',enabled:true,language:'Русский',region:'Весь мир',minViews:'5000',freshness:'7',priority:'Высокий'},
+    {id:'business',name:'Бизнес и финансы',enabled:false,language:'Русский',region:'Весь мир',minViews:'10000',freshness:'14',priority:'Средний'},
+    {id:'gaming',name:'Игры и киберспорт',enabled:false,language:'Любой',region:'Весь мир',minViews:'20000',freshness:'3',priority:'Средний'},
+    {id:'sport',name:'Спорт',enabled:false,language:'Любой',region:'Весь мир',minViews:'20000',freshness:'3',priority:'Средний'},
+    {id:'psychology',name:'Психология и саморазвитие',enabled:false,language:'Русский',region:'Весь мир',minViews:'5000',freshness:'14',priority:'Низкий'},
+    {id:'news',name:'Новости и события',enabled:false,language:'Любой',region:'Весь мир',minViews:'10000',freshness:'1',priority:'Средний'},
+    {id:'cinema',name:'Кино и сериалы',enabled:false,language:'Любой',region:'Весь мир',minViews:'10000',freshness:'7',priority:'Низкий'},
+    {id:'fitness',name:'Здоровье и фитнес',enabled:false,language:'Любой',region:'Весь мир',minViews:'5000',freshness:'14',priority:'Низкий'},
+  ]);
+  const [customNiche,setCustomNiche] = useState('');
+  const [trendRegion,setTrendRegion] = useState('Весь мир');
+  const [trendLanguage,setTrendLanguage] = useState('Любой');
+  const [trendSaved,setTrendSaved] = useState(false);
+  const [trendBusy,setTrendBusy] = useState(false);
+  const [trendError,setTrendError] = useState('');
+  const [trendItems,setTrendItems] = useState<Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl?:string}>>([]);
   const time = (n:number) => {
     const s = Math.max(0,Math.round(Number(n)||0));
     return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
   };
+
+  useEffect(() => {
+    try { const saved=window.localStorage.getItem('clipmaster-trend-settings-v1'); if(saved){const parsed=JSON.parse(saved);if(Array.isArray(parsed.niches))setNiches(parsed.niches);if(parsed.region)setTrendRegion(parsed.region);if(parsed.language)setTrendLanguage(parsed.language);} } catch {}
+  }, []);
+  function saveTrendSettings(){try{window.localStorage.setItem('clipmaster-trend-settings-v1',JSON.stringify({niches,region:trendRegion,language:trendLanguage}));setTrendSaved(true);window.setTimeout(()=>setTrendSaved(false),2500);}catch{setTrendSaved(false);}}
+  function updateNiche(id:string,patch:Partial<Niche>){setNiches(current=>current.map(n=>n.id===id?{...n,...patch}:n));}
+  function addCustomNiche(){const name=customNiche.trim();if(!name)return;setNiches(current=>[...current,{id:'custom-'+Date.now(),name,enabled:true,language:trendLanguage,region:trendRegion,minViews:'5000',freshness:'7',priority:'Средний'}]);setCustomNiche('');}
 
   useEffect(() => {
     let alive = true;
@@ -107,6 +134,20 @@ export default function Home() {
     if (!name) return;
     setNiches(current => [...current,{id:'custom-'+Date.now(),name,enabled:true,language:trendLanguage,region:trendRegion,minViews:'5000',freshness:'7',priority:'Средний'}]);
     setCustomNiche('');
+  }
+
+  async function findTrends() {
+    const active=niches.filter(n=>n.enabled);
+    if (!active.length) { setTrendError('Включи хотя бы одну нишу.'); return; }
+    setTrendBusy(true); setTrendError(''); setTrendItems([]);
+    try {
+      const response=await fetch('/api/trends',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({niches:active,region:trendRegion,language:trendLanguage})});
+      const data=await response.json();
+      if (!response.ok) throw new Error(data.message||'Не удалось получить тренды.');
+      setTrendItems(data.trends||[]);
+      if (!(data.trends||[]).length) setTrendError(data.message||'По выбранным фильтрам тренды не найдены.');
+    } catch(error:any) { setTrendError(error?.message||'Ошибка поиска трендов.'); }
+    finally { setTrendBusy(false); }
   }
 
   const accessToken = useMemo(() => session?.access_token || '', [session?.access_token]);
@@ -233,6 +274,27 @@ export default function Home() {
         </div>
       </form>}
       {authMessage&&<div className="status">{authMessage}</div>}
+    </section>
+    <section className="panel niche-panel">
+      <div className="step"><span>01</span><div><h2>Контроль ниш и трендов</h2><p>Выбери направления для поиска. Настройки сохраняются в этом браузере.</p></div></div>
+      <div className="trend-global">
+        <label>Основной язык<select value={trendLanguage} onChange={e=>setTrendLanguage(e.target.value)}><option>Любой</option><option>Русский</option><option>Английский</option><option>Испанский</option><option>Немецкий</option></select></label>
+        <label>Основной регион<select value={trendRegion} onChange={e=>setTrendRegion(e.target.value)}><option>Весь мир</option><option>США</option><option>Великобритания</option><option>Европа</option><option>Россия</option><option>Беларусь</option><option>Казахстан</option></select></label>
+      </div>
+      <div className="niche-list">{niches.map(n=><article className={n.enabled?'niche-card active':'niche-card'} key={n.id}>
+        <div className="niche-top"><label className="niche-toggle"><input type="checkbox" checked={n.enabled} onChange={e=>updateNiche(n.id,{enabled:e.target.checked})}/><b>{n.name}</b></label><span>{n.priority}</span></div>
+        <div className="niche-options">
+          <label>Язык<select value={n.language} onChange={e=>updateNiche(n.id,{language:e.target.value})}><option>Любой</option><option>Русский</option><option>Английский</option><option>Испанский</option><option>Немецкий</option></select></label>
+          <label>Регион<select value={n.region} onChange={e=>updateNiche(n.id,{region:e.target.value})}><option>Весь мир</option><option>США</option><option>Великобритания</option><option>Европа</option><option>Россия</option><option>Беларусь</option><option>Казахстан</option></select></label>
+          <label>Мин. интерес<select value={n.minViews} onChange={e=>updateNiche(n.id,{minViews:e.target.value})}><option value="1000">1 тыс.</option><option value="5000">5 тыс.</option><option value="10000">10 тыс.</option><option value="20000">20 тыс.</option><option value="50000">50 тыс.</option><option value="100000">100 тыс.</option></select></label>
+          <label>Свежесть<select value={n.freshness} onChange={e=>updateNiche(n.id,{freshness:e.target.value})}><option value="1">За 24 часа</option><option value="3">За 3 дня</option><option value="7">За неделю</option><option value="14">За 2 недели</option><option value="30">За месяц</option></select></label>
+          <label>Приоритет<select value={n.priority} onChange={e=>updateNiche(n.id,{priority:e.target.value})}><option>Высокий</option><option>Средний</option><option>Низкий</option></select></label>
+        </div></article>)}</div>
+      <div className="add-niche"><input value={customNiche} onChange={e=>setCustomNiche(e.target.value)} placeholder="Добавить свою нишу, например: кулинария"/><button className="secondary-button" onClick={addCustomNiche} disabled={!customNiche.trim()}>Добавить нишу</button></div>
+      <div className="trend-actions"><button onClick={saveTrendSettings}>Сохранить настройки ниш</button><button className="secondary-button" onClick={()=>void findTrends()} disabled={trendBusy}>{trendBusy?'Ищем тренды…':'Найти тренды по выбранным нишам'}</button></div>
+      {trendSaved&&<div className="status">Настройки ниш сохранены.</div>}{trendError&&<div className="status">{trendError}</div>}
+      {trendItems.length>0&&<div className="trend-results"><h3>Обнаруженные трендовые темы</h3><p className="muted">Оценка отражает совпадение темы и свежесть сигнала, а не просмотры ролика.</p>{trendItems.map((item,i)=><article key={item.url+i}><div><b>{item.title}</b><span>{item.niche} · сигнал {item.score}/100</span></div><small>{(item.traffic ? 'Интерес: '+item.traffic+' · ' : '')+item.published}</small><a href={item.url} target="_blank" rel="noreferrer">Открыть источник ↗</a>{item.videoUrl&&<a href={item.videoUrl} target="_blank" rel="noreferrer">Найти видео на YouTube ↗</a>}</article>)}</div>}
+      <p className="muted niche-note">Трендовые темы поступают из Google Trends. Ссылки на ролики ищутся через официальный YouTube Data API при наличии API-ключа.</p>
     </section>
     <section className="panel">
       <div className="step"><span>01</span><div><h2>Источник видео</h2><p>Публичная ссылка YouTube с доступными субтитрами</p></div></div>
