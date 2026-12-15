@@ -27,7 +27,7 @@ export async function GET() {
         return { ...feed, ok: false, status: response.status, items: 0 };
       }
       const xml = await response.text();
-      const items = [...xml.matchAll(/<item(?:\\s[^>]*)?>/gi)].length;
+      const items = [...xml.matchAll(/<item(?:\s[^>]*)?>/gi)].length;
       return { ...feed, ok: true, status: response.status, items };
     } catch (error: unknown) {
       return {
