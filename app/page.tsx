@@ -75,6 +75,10 @@ export default function Home() {
   const [trendBusy,setTrendBusy] = useState(false);
   const [trendError,setTrendError] = useState('');
   const [trendItems,setTrendItems] = useState<Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl?:string;region?:string}>>([]);
+  const [videoBusy,setVideoBusy] = useState(false);
+  const [videoError,setVideoError] = useState('');
+  const [videoNote,setVideoNote] = useState('');
+  const [videoItems,setVideoItems] = useState<Array<{id:string;title:string;channel:string;publishedAt:string;thumbnail:string;views:number;likes:number;comments:number;viewsPerHour:number;engagementRate:number;score:number;niche:string;url:string}>>([]);
   const time = (n:number) => {
     const s = Math.max(0,Math.round(Number(n)||0));
     return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
@@ -141,6 +145,19 @@ export default function Home() {
       if (!(data.trends||[]).length) setTrendError(data.message||'По выбранным фильтрам тренды не найдены.');
     } catch(error:any) { setTrendError(error?.message||'Ошибка поиска трендов.'); }
     finally { setTrendBusy(false); }
+  }
+
+  async function findVideos() {
+    if (!trendItems.length) { setVideoError('Сначала найди трендовые темы.'); return; }
+    setVideoBusy(true); setVideoError(''); setVideoItems([]); setVideoNote('');
+    try {
+      const response=await fetch('/api/videos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({trends:trendItems.slice(0,6),niches:niches.filter(n=>n.enabled)})});
+      const data=await response.json();
+      if (!response.ok) throw new Error(data.message||'Не удалось найти видео.');
+      setVideoItems(data.videos||[]); setVideoNote(data.note||'');
+      if (!(data.videos||[]).length) setVideoError(data.message||'Свежих видео по этим темам пока нет.');
+    } catch(error:any) { setVideoError(error?.message||'Ошибка поиска видео.'); }
+    finally { setVideoBusy(false); }
   }
 
   const accessToken = useMemo(() => session?.access_token || '', [session?.access_token]);
@@ -287,7 +304,15 @@ export default function Home() {
       <div className="trend-actions"><button onClick={saveTrendSettings}>Сохранить настройки ниш</button><button className="secondary-button" onClick={()=>void findTrends()} disabled={trendBusy}>{trendBusy?'Ищем тренды…':'Найти тренды по выбранным нишам'}</button></div>
       {trendSaved&&<div className="status">Настройки ниш сохранены.</div>}{trendError&&<div className="status">{trendError}</div>}
       {trendItems.length>0&&<div className="trend-results"><h3>Обнаруженные трендовые темы</h3><p className="muted">Оценка отражает совпадение темы и свежесть сигнала, а не просмотры ролика.</p>{trendItems.map((item,i)=><article key={item.url+i}><div><b>{item.title}</b><span>{item.niche} · {({US:'США',GB:'Великобритания',DE:'Германия',RU:'Россия',BY:'Беларусь',KZ:'Казахстан'} as Record<string,string>)[item.region||'']||item.region||'регион не указан'} · сигнал {item.score}/100</span></div><small>{(item.traffic ? 'Интерес: '+item.traffic+' · ' : '')+item.published}</small><a href={item.url} target="_blank" rel="noreferrer">Открыть источник ↗</a>{item.videoUrl&&<a href={item.videoUrl} target="_blank" rel="noreferrer">Найти видео на YouTube ↗</a>}</article>)}</div>}
-      <p className="muted niche-note">Трендовые темы и их поисковый интерес поступают из Google Trends. По кнопке можно открыть поиск YouTube по каждой теме. Статистика отдельных роликов появится после подключения YouTube Data API.</p>
+      {trendItems.length>0&&<div className="video-discovery">
+        <button className="secondary-button" onClick={()=>void findVideos()} disabled={videoBusy}>{videoBusy?"Ищем и оцениваем ролики…":"Найти конкретные видео и оценить статистику"}</button>
+        {videoError&&<div className="status">{videoError}</div>}
+        {videoItems.length>0&&<div className="video-results"><h3>Перспективные видео</h3><p className="muted">Рейтинг учитывает средний темп просмотров с момента публикации и вовлечённость. Это не подтверждённый рост просмотров.</p>
+          {videoItems.map(v=><article key={v.id}>{v.thumbnail&&<img src={v.thumbnail} alt="" />}<div className="video-copy"><b>{v.title}</b><span>{v.channel} · {v.niche} · оценка {v.score}/100</span><small>{v.views.toLocaleString("ru-RU")} просмотров · {v.likes.toLocaleString("ru-RU")} лайков · {v.comments.toLocaleString("ru-RU")} комментариев</small><small>В среднем {v.viewsPerHour.toLocaleString("ru-RU")} просмотров/час · вовлечённость {v.engagementRate}%</small><a href={v.url} target="_blank" rel="noreferrer">Открыть ролик на YouTube ↗</a></div></article>)}
+        </div>}
+        {videoNote&&<p className="muted niche-note">{videoNote}</p>}
+      </div>}
+      <p className="muted niche-note">Трендовые темы и их поисковый интерес поступают из Google Trends. Для поиска конкретных роликов и их статистики нужен YouTube Data API key в настройках Preview Vercel.</p>
     </section>
     <section className="panel">
       <div className="step"><span>01</span><div><h2>Источник видео</h2><p>Публичная ссылка YouTube с доступными субтитрами</p></div></div>
