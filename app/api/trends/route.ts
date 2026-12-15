@@ -126,7 +126,6 @@ export async function POST(request:Request) {
         const ageHours=Number.isFinite(publishedAt)?Math.max(0,(now-publishedAt)/3600000):72;
         if (ageHours>maxAge*24) continue;
         const traffic=trafficValue(item.traffic);
-        if (minTraffic && traffic && traffic<minTraffic) continue;
         const freshnessScore=Math.max(0,1-ageHours/(maxAge*24));
         const popularityScore=traffic?Math.min(1,Math.log10(traffic+1)/6):0.35;
         const priority=niche.priority==='Высокий'?10:niche.priority==='Низкий'?0:5;
@@ -135,10 +134,55 @@ export async function POST(request:Request) {
         trends.push({title:item.title,traffic:item.traffic,published:item.published||'Дата не указана',url:item.url||'https://trends.google.com/trending?geo='+item.feedRegion,niche:String(niche.name||'Другая'),score,region:item.feedRegion,videoUrl:'https://www.youtube.com/results?search_query='+q});
       }
     }
+    let resultSource='Google Trends RSS';
+    // Google Trends RSS only exposes a small general trending list, not niche-specific feeds.
+    // If it has no suitable match, use recent public YouTube search results as a niche-aware fallback.
+    if (!trends.length && process.env.YOUTUBE_API_KEY) {
+      const key=process.env.YOUTUBE_API_KEY;
+      const languageCodes:Record<string,string>={'Русский':'ru','Английский':'en','Немецкий':'de','Испанский':'es'};
+      const fallbackNiches=niches.slice(0,6);
+      const searches=await Promise.all(fallbackNiches.map(async niche=>{
+        const days=Math.max(1,Math.min(30,Number(niche.freshness)||7));
+        const selectedRegion=String(niche.region||region||'Весь мир');
+        const code=selectedRegion==='Весь мир'?'':(REGION_CODES[selectedRegion]||'');
+        const language=niche.language&&niche.language!=='Любой'?String(niche.language):String(body?.language||'Любой');
+        const params=new URLSearchParams({part:'snippet',type:'video',q:String(niche.name||''),maxResults:'5',order:'date',publishedAfter:new Date(now-days*86400000).toISOString(),key});
+        if(code) params.set('regionCode',code);
+        if(languageCodes[language]) params.set('relevanceLanguage',languageCodes[language]);
+        const response=await fetch('https://www.googleapis.com/youtube/v3/search?'+params.toString(),{signal:AbortSignal.timeout(12000),cache:'no-store'});
+        const data=await response.json();
+        if(!response.ok) throw new Error(data?.error?.message||'YouTube Search API error '+response.status);
+        return {niche,items:Array.isArray(data.items)?data.items:[]};
+      }));
+      const ids=[...new Set(searches.flatMap(s=>s.items.map((item:any)=>item?.id?.videoId).filter(Boolean)))].slice(0,50);
+      if(ids.length){
+        const params=new URLSearchParams({part:'snippet,statistics',id:ids.join(','),key});
+        const response=await fetch('https://www.googleapis.com/youtube/v3/videos?'+params.toString(),{signal:AbortSignal.timeout(12000),cache:'no-store'});
+        const data=await response.json();
+        if(!response.ok) throw new Error(data?.error?.message||'YouTube Videos API error '+response.status);
+        const nicheById=new Map<string,NicheInput>();
+        for(const search of searches) for(const item of search.items){const id=item?.id?.videoId;if(id&&!nicheById.has(id))nicheById.set(id,search.niche);}
+        for(const item of (Array.isArray(data.items)?data.items:[])){
+          const niche=nicheById.get(item.id)||niches[0];
+          const snippet=item.snippet||{}, stats=item.statistics||{};
+          const publishedAt=Date.parse(snippet.publishedAt||'');
+          const ageHours=Math.max(1,(now-(Number.isFinite(publishedAt)?publishedAt:now))/3600000);
+          const views=Number(stats.viewCount||0);
+          const viewsPerHour=views/ageHours;
+          const engagement=(Number(stats.likeCount||0)+Number(stats.commentCount||0))/Math.max(1,views);
+          const score=Math.min(99,Math.round(30+Math.min(45,Math.log10(viewsPerHour+1)*12)+Math.min(20,engagement*500)+Math.max(0,10-ageHours/24)));
+          const selectedRegion=String(niche.region||region||'Весь мир');
+          const regionCode=REGION_CODES[selectedRegion]||'';
+          const videoUrl='https://www.youtube.com/watch?v='+encodeURIComponent(item.id);
+          trends.push({title:String(snippet.title||'Без названия'),traffic:views.toLocaleString('ru-RU')+' просмотров',published:String(snippet.publishedAt||''),url:videoUrl,niche:String(niche.name||'Другая'),score,region:regionCode||'YouTube',videoUrl});
+        }
+      }
+      resultSource='YouTube Data API (поиск по нишам)';
+    }
     const unique=new Map<string,typeof trends[number]>();
     for(const item of trends){const key=item.title.toLowerCase();const old=unique.get(key);if(!old||item.score>old.score)unique.set(key,item);}
     const result=[...unique.values()].sort((a,b)=>b.score-a.score).slice(0,40);
-    return NextResponse.json({trends:result,source:'Google Trends RSS',region:region,checkedAt:new Date().toISOString(),message:result.length?'':'В текущих RSS-лентах Google Trends пока нет достаточно близких тем. Попробуй расширить язык, регион или период свежести.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
+    return NextResponse.json({trends:result,source:resultSource,region:region,checkedAt:new Date().toISOString(),message:result.length?'':'В выбранных нишах пока не найдено свежих тем или видео. Попробуй изменить язык, регион или период свежести.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
   } catch(error:any) {
     console.error('ClipMaster trends error:',error);
     return NextResponse.json({message:error?.message||'Ошибка поиска трендов.'},{status:500});
