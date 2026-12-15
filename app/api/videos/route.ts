@@ -1,0 +1,98 @@
+import { NextResponse } from 'next/server';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+type TrendInput = { title?: string; niche?: string; region?: string; published?: string };
+type NicheInput = { name?: string; freshness?: string; language?: string; region?: string };
+
+const REGION_CODES: Record<string,string> = {
+  'США':'US', 'Великобритания':'GB', 'Европа':'DE',
+  'Россия':'RU', 'Беларусь':'BY', 'Казахстан':'KZ',
+};
+const LANGUAGE_CODES: Record<string,string> = {
+  'Русский':'ru', 'Английский':'en', 'Немецкий':'de', 'Испанский':'es',
+};
+
+function isoDurationSeconds(value:string) {
+  const match=value.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  return match ? Number(match[1]||0)*3600+Number(match[2]||0)*60+Number(match[3]||0) : 0;
+}
+
+export async function POST(request:Request) {
+  const key=process.env.YOUTUBE_API_KEY;
+  if (!key) return NextResponse.json({
+    code:'YOUTUBE_API_KEY_MISSING',
+    message:'Поиск трендов работает, но для получения статистики роликов нужен YouTube Data API key. Добавь YOUTUBE_API_KEY в Environment Variables проекта Vercel (Preview).',
+  },{status:503});
+
+  try {
+    const body=await request.json();
+    const trends=(Array.isArray(body?.trends)?body.trends:[]).slice(0,6) as TrendInput[];
+    const niches=(Array.isArray(body?.niches)?body.niches:[]) as NicheInput[];
+    if (!trends.length) return NextResponse.json({message:'Сначала найди трендовые темы.'},{status:400});
+
+    const queries=trends.filter(t=>t.title).slice(0,6);
+    const searches=await Promise.all(queries.map(async trend=>{
+      const niche=niches.find(n=>n.name===trend.niche);
+      const days=Math.max(1,Math.min(30,Number(niche?.freshness)||7));
+      const publishedAfter=new Date(Date.now()-days*86400000).toISOString();
+      const params=new URLSearchParams({
+        part:'snippet', type:'video', q:String(trend.title), maxResults:'5',
+        order:'date', publishedAfter, key,
+      });
+      const region=String(trend.region||'');
+      if(region) params.set('regionCode',region);
+      const lang=LANGUAGE_CODES[String(niche?.language||'')];
+      if(lang) params.set('relevanceLanguage',lang);
+      const response=await fetch('https://www.googleapis.com/youtube/v3/search?'+params.toString(),{signal:AbortSignal.timeout(12000),cache:'no-store'});
+      const data=await response.json();
+      if(!response.ok) throw new Error(data?.error?.message||'YouTube Search API error '+response.status);
+      return {trend,items:Array.isArray(data.items)?data.items:[]};
+    }));
+
+    const ids=[...new Set(searches.flatMap(s=>s.items.map((item:any)=>item?.id?.videoId).filter(Boolean)))].slice(0,50);
+    if(!ids.length) return NextResponse.json({videos:[],source:'YouTube Data API',checkedAt:new Date().toISOString(),message:'По выбранным темам не найдено свежих видео.'});
+
+    const detailsParams=new URLSearchParams({part:'snippet,statistics,contentDetails',id:ids.join(','),key});
+    const detailsResponse=await fetch('https://www.googleapis.com/youtube/v3/videos?'+detailsParams.toString(),{signal:AbortSignal.timeout(12000),cache:'no-store'});
+    const details=await detailsResponse.json();
+    if(!detailsResponse.ok) throw new Error(details?.error?.message||'YouTube Videos API error '+detailsResponse.status);
+
+    const trendByVideo=new Map<string,TrendInput>();
+    for(const search of searches) for(const item of search.items) {
+      const id=item?.id?.videoId;
+      if(id&&!trendByVideo.has(id)) trendByVideo.set(id,search.trend);
+    }
+    const now=Date.now();
+    const videos=(Array.isArray(details.items)?details.items:[]).map((item:any)=>{
+      const snippet=item.snippet||{}, stats=item.statistics||{};
+      const published=Date.parse(snippet.publishedAt||'');
+      const ageHours=Math.max(1,(now-(Number.isFinite(published)?published:now))/3600000);
+      const views=Number(stats.viewCount||0), likes=Number(stats.likeCount||0), comments=Number(stats.commentCount||0);
+      const viewsPerHour=views/ageHours;
+      const engagement=views>0?(likes+comments)/views:0;
+      const velocityScore=Math.min(60,Math.round(Math.log10(viewsPerHour+1)*12));
+      const engagementScore=Math.min(25,Math.round(engagement*1000));
+      const freshnessScore=Math.max(0,15-Math.round(ageHours/24));
+      const trend=trendByVideo.get(item.id)||{};
+      return {
+        id:item.id,title:snippet.title||'Без названия',channel:snippet.channelTitle||'',
+        publishedAt:snippet.publishedAt||'',thumbnail:snippet.thumbnails?.medium?.url||snippet.thumbnails?.default?.url||'',
+        views,likes,comments,viewsPerHour:Math.round(viewsPerHour),engagementRate:Number((engagement*100).toFixed(2)),
+        durationSeconds:isoDurationSeconds(item.contentDetails?.duration||''),
+        score:Math.min(100,velocityScore+engagementScore+freshnessScore),
+        trend:trend.title||'',niche:trend.niche||'',region:trend.region||'',
+        url:'https://www.youtube.com/watch?v='+encodeURIComponent(item.id),
+      };
+    }).sort((a:any,b:any)=>b.score-a.score).slice(0,30);
+
+    return NextResponse.json({
+      videos,source:'YouTube Data API',checkedAt:new Date().toISOString(),
+      note:'Скорость просмотров рассчитана по текущему числу просмотров и времени с публикации. Это оценка среднего темпа, а не измеренный рост; для динамики нужны повторные снимки статистики.',
+    },{headers:{'Cache-Control':'no-store'}});
+  } catch(error:any) {
+    console.error('ClipMaster YouTube discovery error:',error);
+    return NextResponse.json({message:error?.message||'Не удалось найти видео через YouTube API.'},{status:502});
+  }
+}
