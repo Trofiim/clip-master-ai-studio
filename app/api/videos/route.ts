@@ -6,17 +6,36 @@ export const dynamic = 'force-dynamic';
 type TrendInput = { title?: string; niche?: string; region?: string; published?: string };
 type NicheInput = { name?: string; freshness?: string; language?: string; region?: string };
 
-const REGION_CODES: Record<string,string> = {
-  'США':'US', 'Великобритания':'GB', 'Европа':'DE',
-  'Россия':'RU', 'Беларусь':'BY', 'Казахстан':'KZ',
-};
 const LANGUAGE_CODES: Record<string,string> = {
   'Русский':'ru', 'Английский':'en', 'Немецкий':'de', 'Испанский':'es',
 };
 
 function isoDurationSeconds(value:string) {
-  const match=value.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  const match=value.match(/PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?/);
   return match ? Number(match[1]||0)*3600+Number(match[2]||0)*60+Number(match[3]||0) : 0;
+}
+
+function titleTokens(value:string) {
+  return new Set(value.toLocaleLowerCase().normalize('NFKC')
+    .replace(/[^\\p{L}\\p{N}]+/gu,' ').trim().split(/\\s+/)
+    .filter(token=>token.length>2));
+}
+
+function titleSimilarity(a:string,b:string) {
+  const left=titleTokens(a), right=titleTokens(b);
+  if (!left.size || !right.size) return 0;
+  let common=0;
+  for (const token of left) if (right.has(token)) common++;
+  return common/(left.size+right.size-common);
+}
+
+function removeNearDuplicates<T extends {title:string;score:number}>(items:T[]) {
+  const kept:T[]=[];
+  for (const item of items) {
+    if (kept.some(existing=>titleSimilarity(existing.title,item.title)>=0.72)) continue;
+    kept.push(item);
+  }
+  return kept;
 }
 
 export async function POST(request:Request) {
@@ -64,8 +83,9 @@ export async function POST(request:Request) {
       const id=item?.id?.videoId;
       if(id&&!trendByVideo.has(id)) trendByVideo.set(id,search.trend);
     }
+
     const now=Date.now();
-    const videos=(Array.isArray(details.items)?details.items:[]).map((item:any)=>{
+    const ranked=(Array.isArray(details.items)?details.items:[]).map((item:any)=>{
       const snippet=item.snippet||{}, stats=item.statistics||{};
       const published=Date.parse(snippet.publishedAt||'');
       const ageHours=Math.max(1,(now-(Number.isFinite(published)?published:now))/3600000);
@@ -78,18 +98,29 @@ export async function POST(request:Request) {
       const trend=trendByVideo.get(item.id)||{};
       return {
         id:item.id,title:snippet.title||'Без названия',channel:snippet.channelTitle||'',
-        publishedAt:snippet.publishedAt||'',thumbnail:snippet.thumbnails?.medium?.url||snippet.thumbnails?.default?.url||'',
-        views,likes,comments,viewsPerHour:Math.round(viewsPerHour),engagementRate:Number((engagement*100).toFixed(2)),
+        publishedAt:snippet.publishedAt||'',
+        thumbnail:snippet.thumbnails?.medium?.url||snippet.thumbnails?.default?.url||'',
+        views,likes,comments,viewsPerHour:Math.round(viewsPerHour),
+        engagementRate:Number((engagement*100).toFixed(2)),
         durationSeconds:isoDurationSeconds(item.contentDetails?.duration||''),
         score:Math.min(100,velocityScore+engagementScore+freshnessScore),
         trend:trend.title||'',niche:trend.niche||'',region:trend.region||'',
         url:'https://www.youtube.com/watch?v='+encodeURIComponent(item.id),
       };
-    }).sort((a:any,b:any)=>b.score-a.score).slice(0,30);
+    }).sort((a:any,b:any)=>b.score-a.score);
+
+    // Remove extremely weak signals, but keep smaller channels when their early
+    // average view velocity or engagement is already promising.
+    const qualified=ranked.filter((video:any)=>
+      video.views>=100 || video.viewsPerHour>=5 || video.engagementRate>=0.5
+    );
+    const videos=removeNearDuplicates(qualified).slice(0,15);
 
     return NextResponse.json({
       videos,source:'YouTube Data API',checkedAt:new Date().toISOString(),
-      note:'Скорость просмотров рассчитана по текущему числу просмотров и времени с публикации. Это оценка среднего темпа, а не измеренный рост; для динамики нужны повторные снимки статистики.',
+      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Слабые сигналы отсекаются; похожие названия объединяются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
+      filteredOut:ranked.length-qualified.length,
+      duplicatesRemoved:qualified.length-videos.length,
     },{headers:{'Cache-Control':'no-store'}});
   } catch(error:any) {
     console.error('ClipMaster YouTube discovery error:',error);
