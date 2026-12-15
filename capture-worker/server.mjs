@@ -333,6 +333,25 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  if (req.method === 'GET' && path === '/discover') {
+    if (!API_KEY || req.headers['x-capture-test-key'] !== API_KEY) {
+      return json(res, 401, { error: 'Unauthorized.' });
+    }
+    try {
+      const requestUrl = new URL(req.url || '/', 'http://localhost');
+      const channelId = requestUrl.searchParams.get('channelId') || '';
+      const requestedLimit = Number(requestUrl.searchParams.get('limit') || 10);
+      if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 20) {
+        return json(res, 400, { error: 'limit must be an integer between 1 and 20.' });
+      }
+      const videos = await discoverChannelVideos(channelId, requestedLimit);
+      return json(res, 200, { ok: true, count: videos.length, videos });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'YouTube discovery failed.';
+      return json(res, 502, { ok: false, error: message.slice(0, 1000) });
+    }
+  }
+
   if (req.method !== 'POST' || !['/probe', '/capture'].includes(path)) {
     return json(res, 404, { error: 'Not found.' });
   }
