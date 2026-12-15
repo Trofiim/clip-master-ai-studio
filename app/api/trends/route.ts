@@ -59,7 +59,7 @@ function nicheMatch(title:string,niche:NicheInput) {
   return candidates.some(word=>hay.includes(word.toLowerCase()))?0.7:0;
 }
 
-function trafficValue(raw:string) {
+function languageMatches(title:string, language:string) {\n  if (!language || language==='Любой') return true;\n  const cyrillic=/[а-яё]/i.test(title);\n  if (language==='Русский') return cyrillic;\n  if (language==='Английский') return !cyrillic && /[a-z]/i.test(title);\n  if (language==='Немецкий') return /[äöüß]/i.test(title) || (!cyrillic && /\\b(der|die|das|und|mit|für)\\b/i.test(title));\n  if (language==='Испанский') return /[áéíóúñ¿¡]/i.test(title) || /\\b(el|la|los|las|con|para|que)\\b/i.test(title);\n  return true;\n}\n\nfunction trafficValue(raw:string) {
   const n=Number(raw.replace(/[^0-9.]/g,''));
   if (!Number.isFinite(n)) return 0;
   if (/млн|million/i.test(raw)) return n*1_000_000;
@@ -74,22 +74,32 @@ export async function POST(request:Request) {
     if (!niches.length) return NextResponse.json({message:'Включи хотя бы одну нишу.'},{status:400});
 
     const region=String(body?.region||'Весь мир');
-    const regionCode=REGION_CODES[region]||'US';
-    const feedUrl='https://trends.google.com/trending/rss?geo='+encodeURIComponent(regionCode);
-    const response=await fetch(feedUrl,{headers:{'User-Agent':'Mozilla/5.0 ClipMasterAI/1.0','Accept':'application/rss+xml, application/xml, text/xml'},next:{revalidate:900}});
-    if (!response.ok) return NextResponse.json({message:'Google Trends временно не отвечает ('+response.status+'). Попробуй позже.'},{status:502});
-    const xml=await response.text();
-    const items=[...xml.matchAll(/<item(?:\\s[^>]*)?>([\\s\\S]*?)<\\/item>/gi)].map(match=>{
-      const item=match[1];
-      return {title:tag(item,'title'),url:tag(item,'link'),published:tag(item,'pubDate'),traffic:tag(item,'ht:approx_traffic')||tag(item,'approx_traffic')};
-    }).filter(item=>item.title);
+    const regionCodes=[...new Set(niches.map(n=>REGION_CODES[String(n.region||'Весь мир')==='Весь мир'?region:String(n.region||region)]||'US'))];
+    const feedResponses=await Promise.all(regionCodes.map(async code=>{
+      const response=await fetch('https://trends.google.com/trending/rss?geo='+encodeURIComponent(code),{headers:{'User-Agent':'Mozilla/5.0 ClipMasterAI/1.0','Accept':'application/rss+xml, application/xml, text/xml'},next:{revalidate:900}});
+      if(!response.ok) throw new Error('Google Trends временно не отвечает ('+response.status+').');
+      return {code,xml:await response.text()};
+    }));
+    const parsedFeeds=new Map<string,Array<{title:string;url:string;published:string;traffic:string}>>();
+    for(const feed of feedResponses){
+      const parsed=[...feed.xml.matchAll(/<item(?:\\s[^>]*)?>([\\s\\S]*?)<\\/item>/gi)].map(match=>{
+        const item=match[1];
+        return {title:tag(item,'title'),url:tag(item,'link'),published:tag(item,'pubDate'),traffic:tag(item,'ht:approx_traffic')||tag(item,'approx_traffic')};
+      }).filter(item=>item.title);
+      parsedFeeds.set(feed.code,parsed);
+    }
 
     const now=Date.now();
     const trends:Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl:string}>=[];
     for (const niche of niches) {
       const maxAge=Math.max(1,Math.min(30,Number(niche.freshness)||7));
       const minTraffic=Math.max(0,Number(niche.minViews)||0);
+      const nicheRegion=String(niche.region||'Весь мир');
+      const regionCode=REGION_CODES[nicheRegion==='Весь мир'?region:nicheRegion]||'US';
+      const items=parsedFeeds.get(regionCode)||[];
+      const language=niche.language&&niche.language!=='Любой'?String(niche.language):String(body?.language||'Любой');
       for (const item of items) {
+        if(!languageMatches(item.title,language)) continue;
         const match=nicheMatch(item.title,niche);
         if (match<=0) continue;
         const publishedAt=Date.parse(item.published);
@@ -108,7 +118,7 @@ export async function POST(request:Request) {
     const unique=new Map<string,typeof trends[number]>();
     for(const item of trends){const key=item.title.toLowerCase();const old=unique.get(key);if(!old||item.score>old.score)unique.set(key,item);}
     const result=[...unique.values()].sort((a,b)=>b.score-a.score).slice(0,40);
-    return NextResponse.json({trends:result,source:'Google Trends RSS',region:regionCode,checkedAt:new Date().toISOString(),message:result.length?'':'В выбранных нишах пока нет совпадений в текущей ленте Google Trends.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
+    return NextResponse.json({trends:result,source:'Google Trends RSS',region:region,checkedAt:new Date().toISOString(),message:result.length?'':'В выбранных нишах пока нет совпадений в текущей ленте Google Trends.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
   } catch(error:any) {
     console.error('ClipMaster trends error:',error);
     return NextResponse.json({message:error?.message||'Ошибка поиска трендов.'},{status:500});
