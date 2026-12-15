@@ -70,38 +70,31 @@ jobs:
             console.log("Chromium recording probe passed:", result);
           '
 
-          echo "Testing a short capture from the embedded YouTube player..."
-          capture_status=$(curl --silent --show-error -w '%{http_code}' \
-            -X POST \
+          echo "Testing public YouTube channel discovery..."
+          discovery_status=$(curl --silent --show-error -w '%{http_code}' \
             -H "x-capture-test-key: github-actions-probe-only" \
-            -H "content-type: application/json" \
-            --data '{"videoUrl":"https://www.youtube.com/watch?v=OHOpb2fS-cM","startSeconds":15,"durationSeconds":12}' \
-            http://127.0.0.1:10000/capture \
-            -o /tmp/clipmaster-youtube-capture-response)
-          if [ "$capture_status" != "200" ]; then
-            echo "YouTube capture returned HTTP $capture_status"
-            cat /tmp/clipmaster-youtube-capture-response
+            "http://127.0.0.1:10000/discover?channelId=UC_x5XG1OV2P6uZZ5FSM9Ttw&limit=5" \
+            -o /tmp/clipmaster-discovery.json)
+          if [ "$discovery_status" != "200" ]; then
+            echo "YouTube discovery returned HTTP $discovery_status"
+            cat /tmp/clipmaster-discovery.json
             exit 1
           fi
-          mv /tmp/clipmaster-youtube-capture-response /tmp/clipmaster-youtube-capture.mp4
 
-          docker cp /tmp/clipmaster-youtube-capture.mp4 clipmaster-capture-probe:/tmp/clipmaster-youtube-capture.mp4
-          docker exec clipmaster-capture-probe ffprobe -v error \
-            -show_entries format=duration:stream=codec_type,codec_name,width,height \
-            -of json /tmp/clipmaster-youtube-capture.mp4 > /tmp/clipmaster-youtube-capture-probe.json
-
-          cat /tmp/clipmaster-youtube-capture-probe.json
+          cat /tmp/clipmaster-discovery.json
 
           node -e '
             const fs = require("node:fs");
-            const result = JSON.parse(fs.readFileSync("/tmp/clipmaster-youtube-capture-probe.json", "utf8"));
-            const streams = result.streams || [];
-            const video = streams.find(stream => stream.codec_type === "video");
-            const audio = streams.find(stream => stream.codec_type === "audio");
-            const duration = Number(result.format?.duration || 0);
-            if (!video || !audio || duration < 5) {
-              console.error("YouTube capture must contain a real video stream, audio stream, and at least 5 seconds:", result);
+            const result = JSON.parse(fs.readFileSync("/tmp/clipmaster-discovery.json", "utf8"));
+            if (result.ok !== true || !Array.isArray(result.videos) || result.videos.length < 1) {
+              console.error("YouTube channel discovery returned no valid videos:", result);
               process.exit(1);
             }
-            console.log("YouTube player screen capture passed:", { video, audio, duration });
+            for (const video of result.videos) {
+              if (!/^[A-Za-z0-9_-]{11}$/.test(video.videoId) || !video.title || !video.publishedAt || !video.url) {
+                console.error("Invalid discovered video record:", video);
+                process.exit(1);
+              }
+            }
+            console.log("YouTube channel discovery passed:", { count: result.count, newest: result.videos[0] });
           '
