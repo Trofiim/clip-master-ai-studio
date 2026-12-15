@@ -14,7 +14,7 @@ type Clip = {
   reason: string;
   status?: string;
 };
-type Job = {
+type Niche = { id:string; name:string; enabled:boolean; language:string; region:string; minViews:string; freshness:string; priority:string; };\ntype Job = {
   id: string;
   source_url: string;
   status: string;
@@ -98,7 +98,7 @@ export default function Home() {
     } catch { setTrendSaved(false); }
   }
 
-  function updateNiche(id:string, patch:Record<string,string|boolean>) {
+  function updateNiche(id:string, patch:Partial<Niche>) {
     setNiches(current => current.map(n => n.id===id ? {...n,...patch} : n));
   }
 
