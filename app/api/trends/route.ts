@@ -29,12 +29,12 @@ function decodeXml(value:string) {
 }
 
 function tag(xml:string,name:string) {
-  const match=xml.match(new RegExp('<'+name+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+name+'>','i'));
+  const match=xml.match(new RegExp('<'+name+'(?:\s[^>]*)?>([\s\S]*?)<\/'+name+'>','i'));
   return match ? decodeXml(match[1].replace(/<!\[CDATA\[|\]\]>/g,'').trim()) : '';
 }
 
 function tokens(value:string) {
-  return value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu,' ').split(/\\s+/).filter(x=>x.length>2);
+  return value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu,' ').split(/\s+/).filter(x=>x.length>2);
 }
 
 function nicheMatch(title:string,niche:NicheInput) {
@@ -82,7 +82,7 @@ export async function POST(request:Request) {
     }));
     const parsedFeeds=new Map<string,Array<{title:string;url:string;published:string;traffic:string}>>();
     for(const feed of feedResponses){
-      const parsed=[...feed.xml.matchAll(/<item(?:\\s[^>]*)?>([\\s\\S]*?)<\\/item>/gi)].map(match=>{
+      const parsed=[...feed.xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)].map(match=>{
         const item=match[1];
         return {title:tag(item,'title'),url:tag(item,'link'),published:tag(item,'pubDate'),traffic:tag(item,'ht:approx_traffic')||tag(item,'approx_traffic')};
       }).filter(item=>item.title);
