@@ -59,7 +59,7 @@ function nicheMatch(title:string,niche:NicheInput) {
   return candidates.some(word=>hay.includes(word.toLowerCase()))?0.7:0;
 }
 
-function languageMatches(title:string, language:string) {\n  if (!language || language==='Любой') return true;\n  const cyrillic=/[а-яё]/i.test(title);\n  if (language==='Русский') return cyrillic;\n  if (language==='Английский') return !cyrillic && /[a-z]/i.test(title);\n  if (language==='Немецкий') return /[äöüß]/i.test(title) || (!cyrillic && /\\b(der|die|das|und|mit|für)\\b/i.test(title));\n  if (language==='Испанский') return /[áéíóúñ¿¡]/i.test(title) || /\\b(el|la|los|las|con|para|que)\\b/i.test(title);\n  return true;\n}\n\nfunction trafficValue(raw:string) {
+function languageMatches(title:string, language:string) {\n  if (!language || language==='Любой') return true;\n  const cyrillic=/[а-яё]/i.test(title);\n  if (language==='Русский') return cyrillic;\n  if (language==='Английский') return !cyrillic && /[a-z]/i.test(title);\n  if (language==='Немецкий') return /[äöüß]/i.test(title) || (!cyrillic && /\b(der|die|das|und|mit|für)\b/i.test(title));\n  if (language==='Испанский') return /[áéíóúñ¿¡]/i.test(title) || /\b(el|la|los|las|con|para|que)\b/i.test(title);\n  return true;\n}\n\nfunction trafficValue(raw:string) {
   const n=Number(raw.replace(/[^0-9.]/g,''));
   if (!Number.isFinite(n)) return 0;
   if (/млн|million/i.test(raw)) return n*1_000_000;
