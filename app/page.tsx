@@ -81,13 +81,6 @@ export default function Home() {
   };
 
   useEffect(() => {
-    try { const saved=window.localStorage.getItem('clipmaster-trend-settings-v1'); if(saved){const parsed=JSON.parse(saved);if(Array.isArray(parsed.niches))setNiches(parsed.niches);if(parsed.region)setTrendRegion(parsed.region);if(parsed.language)setTrendLanguage(parsed.language);} } catch {}
-  }, []);
-  function saveTrendSettings(){try{window.localStorage.setItem('clipmaster-trend-settings-v1',JSON.stringify({niches,region:trendRegion,language:trendLanguage}));setTrendSaved(true);window.setTimeout(()=>setTrendSaved(false),2500);}catch{setTrendSaved(false);}}
-  function updateNiche(id:string,patch:Partial<Niche>){setNiches(current=>current.map(n=>n.id===id?{...n,...patch}:n));}
-  function addCustomNiche(){const name=customNiche.trim();if(!name)return;setNiches(current=>[...current,{id:'custom-'+Date.now(),name,enabled:true,language:trendLanguage,region:trendRegion,minViews:'5000',freshness:'7',priority:'Средний'}]);setCustomNiche('');}
-
-  useEffect(() => {
     let alive = true;
     try {
       const client = getSupabaseBrowserClient();
