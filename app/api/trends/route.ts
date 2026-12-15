@@ -1,0 +1,116 @@
+import { NextResponse } from 'next/server';
+
+export const runtime = 'nodejs';
+export const revalidate = 900;
+
+type NicheInput = {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  language?: string;
+  region?: string;
+  minViews?: string;
+  freshness?: string;
+  priority?: string;
+};
+
+const REGION_CODES: Record<string,string> = {
+  'Весь мир':'US',
+  'США':'US',
+  'Великобритания':'GB',
+  'Европа':'DE',
+  'Россия':'RU',
+  'Беларусь':'BY',
+  'Казахстан':'KZ',
+};
+
+function decodeXml(value:string) {
+  return value.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'");
+}
+
+function tag(xml:string,name:string) {
+  const match=xml.match(new RegExp('<'+name+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+name+'>','i'));
+  return match ? decodeXml(match[1].replace(/<!\[CDATA\[|\]\]>/g,'').trim()) : '';
+}
+
+function tokens(value:string) {
+  return value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu,' ').split(/\\s+/).filter(x=>x.length>2);
+}
+
+function nicheMatch(title:string,niche:NicheInput) {
+  const hay=tokens(title);
+  const words=tokens(String(niche.name||''));
+  if (!words.length) return 0;
+  const matches=words.filter(word=>hay.includes(word)).length;
+  if (matches) return Math.min(1,matches/Math.min(words.length,3));
+  const aliases:Record<string,string[]> = {
+    podcasts:['podcast','interview','интервью','подкаст','разговор'],
+    humor:['comedy','funny','юмор','смешное','развлечения'],
+    technology:['technology','tech','ai','искусственный','технологии','ии'],
+    business:['business','finance','money','бизнес','финансы','деньги'],
+    gaming:['gaming','game','игры','гейминг','киберспорт'],
+    sport:['sports','football','basketball','спорт','футбол'],
+    psychology:['psychology','mental','психология','саморазвитие'],
+    news:['news','breaking','новости'],
+    cinema:['movie','film','series','кино','сериал'],
+    fitness:['fitness','workout','health','фитнес','тренировка','здоровье'],
+  };
+  const candidates=aliases[String(niche.id||'')]||words;
+  return candidates.some(word=>hay.includes(word.toLowerCase()))?0.7:0;
+}
+
+function trafficValue(raw:string) {
+  const n=Number(raw.replace(/[^0-9.]/g,''));
+  if (!Number.isFinite(n)) return 0;
+  if (/млн|million/i.test(raw)) return n*1_000_000;
+  if (/тыс|тысяч|k\+?/i.test(raw)) return n*1_000;
+  return n;
+}
+
+export async function POST(request:Request) {
+  try {
+    const body=await request.json();
+    const niches=(Array.isArray(body?.niches)?body.niches:[]).filter((n:NicheInput)=>n && n.enabled!==false).slice(0,20) as NicheInput[];
+    if (!niches.length) return NextResponse.json({message:'Включи хотя бы одну нишу.'},{status:400});
+
+    const region=String(body?.region||'Весь мир');
+    const regionCode=REGION_CODES[region]||'US';
+    const feedUrl='https://trends.google.com/trending/rss?geo='+encodeURIComponent(regionCode);
+    const response=await fetch(feedUrl,{headers:{'User-Agent':'Mozilla/5.0 ClipMasterAI/1.0','Accept':'application/rss+xml, application/xml, text/xml'},next:{revalidate:900}});
+    if (!response.ok) return NextResponse.json({message:'Google Trends временно не отвечает ('+response.status+'). Попробуй позже.'},{status:502});
+    const xml=await response.text();
+    const items=[...xml.matchAll(/<item(?:\\s[^>]*)?>([\\s\\S]*?)<\\/item>/gi)].map(match=>{
+      const item=match[1];
+      return {title:tag(item,'title'),url:tag(item,'link'),published:tag(item,'pubDate'),traffic:tag(item,'ht:approx_traffic')||tag(item,'approx_traffic')};
+    }).filter(item=>item.title);
+
+    const now=Date.now();
+    const trends:Array<{title:string;traffic:string;published:string;url:string;niche:string;score:number;videoUrl:string}>=[];
+    for (const niche of niches) {
+      const maxAge=Math.max(1,Math.min(30,Number(niche.freshness)||7));
+      const minTraffic=Math.max(0,Number(niche.minViews)||0);
+      for (const item of items) {
+        const match=nicheMatch(item.title,niche);
+        if (match<=0) continue;
+        const publishedAt=Date.parse(item.published);
+        const ageHours=Number.isFinite(publishedAt)?Math.max(0,(now-publishedAt)/3600000):72;
+        if (ageHours>maxAge*24) continue;
+        const traffic=trafficValue(item.traffic);
+        if (minTraffic && traffic && traffic<minTraffic) continue;
+        const freshnessScore=Math.max(0,1-ageHours/(maxAge*24));
+        const popularityScore=traffic?Math.min(1,Math.log10(traffic+1)/6):0.35;
+        const priority=niche.priority==='Высокий'?10:niche.priority==='Низкий'?0:5;
+        const score=Math.min(99,Math.round(35+match*30+freshnessScore*20+popularityScore*10+priority/2));
+        const q=encodeURIComponent(item.title);
+        trends.push({title:item.title,traffic:item.traffic,published:item.published||'Дата не указана',url:item.url||'https://trends.google.com/trending?geo='+regionCode,niche:String(niche.name||'Другая'),score,videoUrl:'https://www.youtube.com/results?search_query='+q});
+      }
+    }
+    const unique=new Map<string,typeof trends[number]>();
+    for(const item of trends){const key=item.title.toLowerCase();const old=unique.get(key);if(!old||item.score>old.score)unique.set(key,item);}
+    const result=[...unique.values()].sort((a,b)=>b.score-a.score).slice(0,40);
+    return NextResponse.json({trends:result,source:'Google Trends RSS',region:regionCode,checkedAt:new Date().toISOString(),message:result.length?'':'В выбранных нишах пока нет совпадений в текущей ленте Google Trends.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
+  } catch(error:any) {
+    console.error('ClipMaster trends error:',error);
+    return NextResponse.json({message:error?.message||'Ошибка поиска трендов.'},{status:500});
+  }
+}
