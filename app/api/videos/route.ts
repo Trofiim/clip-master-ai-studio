@@ -71,8 +71,11 @@ export async function POST(request:Request) {
       return {trend,items:Array.isArray(data.items)?data.items:[]};
     }));
 
+    const searchCandidates=searches.reduce((sum,s)=>sum+s.items.length,0);
     const ids=[...new Set(searches.flatMap(s=>s.items.map((item:any)=>item?.id?.videoId).filter(Boolean)))].slice(0,50);
-    if(!ids.length) return NextResponse.json({videos:[],source:'YouTube Data API',checkedAt:new Date().toISOString(),message:'По выбранным темам не найдено свежих видео.'});
+    const searchWindowDays=Math.max(1,...niches.map(n=>Math.min(30,Number(n.freshness)||7)));
+    const diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:0,longVideos:0,shortsFilteredOut:0,weakFilteredOut:0,duplicatesRemoved:0,searchWindowDays,minDurationSeconds:181};
+    if(!ids.length) return NextResponse.json({videos:[],source:'YouTube Data API',checkedAt:new Date().toISOString(),message:'YouTube не вернул кандидатов за выбранный период. Попробуй увеличить свежесть до 14 или 30 дней либо изменить тему.',diagnostics});
 
     const detailsParams=new URLSearchParams({part:'snippet,statistics,contentDetails',id:ids.join(','),key});
     const detailsResponse=await fetch('https://www.googleapis.com/youtube/v3/videos?'+detailsParams.toString(),{signal:AbortSignal.timeout(12000),cache:'no-store'});
@@ -122,16 +125,11 @@ export async function POST(request:Request) {
       (video.views>=30 && video.viewsPerHour>=5 && video.engagementRate>=2)
     );
     const videos=removeNearDuplicates(qualified).slice(0,15);
+    const diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:ranked.length,longVideos:longForm.length,shortsFilteredOut:ranked.length-longForm.length,weakFilteredOut:longForm.length-qualified.length,duplicatesRemoved:qualified.length-videos.length,searchWindowDays,minDurationSeconds:181};
 
     return NextResponse.json({
-      videos,source:'YouTube Data API',checkedAt:new Date().toISOString(),
+      videos,diagnostics,source:'YouTube Data API',checkedAt:new Date().toISOString(),
       note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Поиск запрашивает до 50 результатов на тему за выбранный период (до 30 дней); YouTube предварительно ограничивается видео от 4 минут, затем ролики короче 3:01 отсекаются, слабые сигналы фильтруются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
-      minDurationSeconds:181,
-      searchWindowDays:Math.max(1,...niches.map(n=>Math.min(30,Number(n.freshness)||7))),
-      searchedCandidates:ranked.length,
-      filteredOut:ranked.length-qualified.length,
-      shortsFilteredOut:ranked.length-longForm.length,
-      duplicatesRemoved:qualified.length-videos.length,
     },{headers:{'Cache-Control':'no-store'}});
   } catch(error:any) {
     console.error('ClipMaster YouTube discovery error:',error);
