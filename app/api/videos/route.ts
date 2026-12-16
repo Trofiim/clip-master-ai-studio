@@ -54,11 +54,12 @@ export async function POST(request:Request) {
     const queries=trends.filter(t=>t.title).slice(0,6);
     const searches=await Promise.all(queries.map(async trend=>{
       const niche=niches.find(n=>n.name===trend.niche);
-      const days=Math.max(1,Math.min(30,Number(niche?.freshness)||7));
+      const fallbackDays=Math.max(1,...niches.map(n=>Number(n.freshness)||7));
+      const days=Math.max(1,Math.min(30,Number(niche?.freshness)||fallbackDays));
       const publishedAfter=new Date(Date.now()-days*86400000).toISOString();
       const params=new URLSearchParams({
-        part:'snippet', type:'video', q:String(trend.title), maxResults:'5',
-        order:'date', publishedAfter, key,
+        part:'snippet', type:'video', q:String(trend.title), maxResults:'25',
+        order:'date', publishedAfter, videoDuration:'medium', key,
       });
       const region=String(trend.region||'');
       if(region) params.set('regionCode',region);
@@ -124,8 +125,10 @@ export async function POST(request:Request) {
 
     return NextResponse.json({
       videos,source:'YouTube Data API',checkedAt:new Date().toISOString(),
-      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Видео короче 3:01 (Shorts и короткие ролики) отсекаются; слабые сигналы фильтруются, похожие названия объединяются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
+      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Поиск запрашивает до 25 результатов на тему за выбранный период (до 30 дней); YouTube предварительно ограничивается видео от 4 минут, затем ролики короче 3:01 отсекаются, слабые сигналы фильтруются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
       minDurationSeconds:181,
+      searchWindowDays:Math.max(1,...niches.map(n=>Math.min(30,Number(n.freshness)||7))),
+      searchedCandidates:ranked.length,
       filteredOut:ranked.length-qualified.length,
       shortsFilteredOut:ranked.length-longForm.length,
       duplicatesRemoved:qualified.length-videos.length,
