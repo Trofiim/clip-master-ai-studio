@@ -283,7 +283,7 @@ export default function Home() {
     const targetUrl = selectedUrl.trim();
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!targetUrl) { setStatus('Вставьте ссылку на видео.'); return; }
-    if (!/youtube\\.com|youtu\\.be/i.test(targetUrl)) { setStatus('Пока принимаются ссылки YouTube.'); return; }
+    if (!/youtube\.com|youtu\.be/i.test(targetUrl)) { setStatus('Пока принимаются ссылки YouTube.'); return; }
     setUrl(targetUrl);
     setBusy(true); setStatus('Получаем субтитры и отправляем анализ в бесплатную очередь AI…'); setClips([]);
     try {
