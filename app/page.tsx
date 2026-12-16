@@ -18,6 +18,7 @@ type Niche = { id:string; name:string; enabled:boolean; language:string; region:
 type Job = {
   id: string;
   source_url: string;
+  source_type?: string;
   status: string;
   requested_clip_count: number;
   aspect_ratio: string;
@@ -343,7 +344,7 @@ export default function Home() {
     <section className="hero">
       <p className="eyebrow">AI VIDEO CONTENT STUDIO</p>
       <h1>Превращай длинные видео<br/><em>в короткие клипы</em></h1>
-      <p className="lead">Вставь YouTube-ссылку. AI найдёт сильные моменты, а история заданий и планы клипов сохраняются в твоём облачном аккаунте.</p>
+      <p className="lead">Ищи перспективные темы, добавляй YouTube и Twitch-ссылки или загружай свои видео. Все материалы собраны в одной облачной библиотеке.</p>
     </section>
     <section className="panel auth-panel">
       <div className="step"><span>00</span><div><h2>{session ? 'Облачный аккаунт подключён' : 'Вход в ClipMaster'}</h2><p>{session ? session.user.email : 'Создай аккаунт или войди, чтобы сохранять задания в личном облаке.'}</p></div></div>
@@ -421,9 +422,9 @@ export default function Home() {
       {!session&&<p className="muted">Войди, чтобы увидеть свою облачную библиотеку.</p>}
       {jobs.map(job=><article key={job.id} className="job-card">
         <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{statusLabel[job.status] || job.status}</span></div>
-        <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходное видео на YouTube ↗</a>
+        {job.source_type === 'user_upload' ? <p className="muted">Файл: {job.source_url.replace(/^upload:\/\//, '')}</p> : <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходный материал ↗</a>}
         <small>{new Date(job.created_at).toLocaleString()}</small>
-        {job.status === 'awaiting_source' && <div className="source-actions">
+        {job.status === 'awaiting_source' && job.source_type === 'youtube' && <div className="source-actions">
           <p className="muted">Сервис получит исходное видео по этой YouTube-ссылке через Tunelio и передаст его прямо на облачный сервер. Память телефона не используется. Используйте видео, на обработку которого у вас есть права.</p>
           <button className="render-button" onClick={() => void importYouTube(job)}>Получить видео из YouTube и создать клипы</button>
           <details><summary>Или указать прямую ссылку на свой MP4 / MOV / WebM</summary>
@@ -431,8 +432,9 @@ export default function Home() {
             <button className="secondary-button" onClick={() => void importSource(job)}>Импортировать прямую ссылку</button>
           </details>
         </div>}
+        {job.source_type === 'user_upload' && <p className="muted">Исходник уже находится в приватном облаке. AI-транскрибация и подбор моментов для загруженных файлов ещё подключаются.</p>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
-        {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div><a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a></div>)}
+        {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>{job.source_type !== 'user_upload' && <a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a>}</div>)}
       </article>)}
     </section>
     <section className="features">
