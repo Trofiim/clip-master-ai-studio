@@ -83,6 +83,7 @@ export default function Home() {
   const [videoBusy,setVideoBusy] = useState(false);
   const [videoError,setVideoError] = useState('');
   const [videoNote,setVideoNote] = useState('');
+  const [videoDiagnostics,setVideoDiagnostics] = useState<{trendsQueried:number;searchCandidates:number;uniqueCandidates:number;detailsFetched:number;longVideos:number;shortsFilteredOut:number;weakFilteredOut:number;duplicatesRemoved:number;searchWindowDays:number;minDurationSeconds:number}|null>(null);
   const [videoItems,setVideoItems] = useState<Array<{id:string;title:string;channel:string;publishedAt:string;thumbnail:string;views:number;likes:number;comments:number;viewsPerHour:number;engagementRate:number;score:number;niche:string;region?:string;url:string}>>([]);
   const [trackingBusy,setTrackingBusy] = useState(false);
   const [trackingEnabled,setTrackingEnabled] = useState(false);
@@ -158,12 +159,12 @@ export default function Home() {
 
   async function findVideos() {
     if (!trendItems.length) { setVideoError('Сначала найди трендовые темы.'); return; }
-    setVideoBusy(true); setVideoError(''); setVideoItems([]); setVideoNote('');
+    setVideoBusy(true); setVideoError(''); setVideoItems([]); setVideoNote(''); setVideoDiagnostics(null);
     try {
       const response=await fetch('/api/videos',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({trends:trendItems.slice(0,6),niches:niches.filter(n=>n.enabled)})});
       const data=await response.json();
       if (!response.ok) throw new Error(data.message||'Не удалось найти видео.');
-      setVideoItems(data.videos||[]); setVideoNote(data.note||'');
+      setVideoItems(data.videos||[]); setVideoNote(data.note||''); setVideoDiagnostics(data.diagnostics||null);
       if (!(data.videos||[]).length) setVideoError(data.message||'Свежих видео по этим темам пока нет.');
     } catch(error:any) { setVideoError(error?.message||'Ошибка поиска видео.'); }
     finally { setVideoBusy(false); }
@@ -386,6 +387,7 @@ export default function Home() {
       {trendItems.length>0&&<div className="video-discovery">
         <button className="secondary-button" onClick={()=>void findVideos()} disabled={videoBusy}>{videoBusy?"Ищем и оцениваем ролики…":"Найти конкретные видео и оценить статистику"}</button>
         {videoError&&<div className="status">{videoError}</div>}
+        {videoDiagnostics&&<div className="status"><b>Диагностика поиска</b><br/>Тем проверено: {videoDiagnostics.trendsQueried} · кандидатов от YouTube: {videoDiagnostics.searchCandidates} · уникальных: {videoDiagnostics.uniqueCandidates}<br/>Получено карточек со статистикой: {videoDiagnostics.detailsFetched} · длинных видео: {videoDiagnostics.longVideos} · Shorts/коротких отсеяно: {videoDiagnostics.shortsFilteredOut} · слабых по статистике отсеяно: {videoDiagnostics.weakFilteredOut} · дублей убрано: {videoDiagnostics.duplicatesRemoved}<br/>Период поиска: {videoDiagnostics.searchWindowDays} дн. · минимальная длина: 3:01</div>}
         {videoItems.length>0&&<div className="video-results"><h3>Перспективные видео</h3><p className="muted">Рейтинг учитывает средний темп просмотров с момента публикации и вовлечённость. Это не подтверждённый рост просмотров. Нажми «Нарезать это видео», чтобы AI выбрал фрагменты по субтитрам. Для создания MP4 потребуется исходный файл, на обработку которого у тебя есть разрешение.</p>
           <div className="auth-actions"><button className="secondary-button" onClick={()=>void captureVideoSnapshots()} disabled={!session||trackingBusy}>{trackingBusy?'Сохраняем…':'Снять статистику сейчас'}</button><button type="button" className="secondary-button" onClick={()=>setTrackingEnabled(v=>!v)} disabled={!session}>{trackingEnabled?'Выключить мониторинг':'Мониторинг каждые 30 минут'}</button></div>
           {!session&&<p className="muted">Войди в аккаунт, чтобы сохранять историю изменений.</p>}
