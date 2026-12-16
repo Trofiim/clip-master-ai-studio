@@ -288,7 +288,7 @@ export default function Home() {
       const response = await fetch('/api/analyze',{
         method:'POST',
         headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.access_token}`},
-        body:JSON.stringify({url,count:Number(count),duration:Number(duration),ratio,style})
+        body:JSON.stringify({url:targetUrl,count:Number(count),duration:Number(duration),ratio,style})
       });
       const data = await response.json();
       setStatus(data.message || 'Запрос обработан.');
@@ -345,11 +345,11 @@ export default function Home() {
       {trendItems.length>0&&<div className="video-discovery">
         <button className="secondary-button" onClick={()=>void findVideos()} disabled={videoBusy}>{videoBusy?"Ищем и оцениваем ролики…":"Найти конкретные видео и оценить статистику"}</button>
         {videoError&&<div className="status">{videoError}</div>}
-        {videoItems.length>0&&<div className="video-results"><h3>Перспективные видео</h3><p className="muted">Рейтинг учитывает средний темп просмотров с момента публикации и вовлечённость. Это не подтверждённый рост просмотров.</p>
+        {videoItems.length>0&&<div className="video-results"><h3>Перспективные видео</h3><p className="muted">Рейтинг учитывает средний темп просмотров с момента публикации и вовлечённость. Это не подтверждённый рост просмотров. Нажми «Нарезать это видео», чтобы AI выбрал фрагменты по субтитрам. Для создания MP4 потребуется исходный файл, на обработку которого у тебя есть разрешение.</p>
           <div className="auth-actions"><button className="secondary-button" onClick={()=>void captureVideoSnapshots()} disabled={!session||trackingBusy}>{trackingBusy?'Сохраняем…':'Снять статистику сейчас'}</button><button type="button" className="secondary-button" onClick={()=>setTrackingEnabled(v=>!v)} disabled={!session}>{trackingEnabled?'Выключить мониторинг':'Мониторинг каждые 30 минут'}</button></div>
           {!session&&<p className="muted">Войди в аккаунт, чтобы сохранять историю изменений.</p>}
           {trackingMessage&&<div className="status">{trackingMessage}</div>}
-          {videoItems.map(v=><article key={v.id}>{v.thumbnail&&<img src={v.thumbnail} alt="" onError={e=>{const img=e.currentTarget;if(!img.dataset.fallback){img.dataset.fallback='1';img.src=`https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`;}else{img.style.display='none';}}} />}<div className="video-copy"><b>{v.title}</b><span>{v.channel} · {v.niche} · оценка {v.score}/100</span><small>{v.views.toLocaleString("ru-RU")} просмотров · {v.likes.toLocaleString("ru-RU")} лайков · {v.comments.toLocaleString("ru-RU")} комментариев</small><small>В среднем {v.viewsPerHour.toLocaleString("ru-RU")} просмотров/час · вовлечённость {v.engagementRate}%</small><a href={v.url} target="_blank" rel="noreferrer">Открыть ролик на YouTube ↗</a></div></article>)}
+          {videoItems.map(v=><article key={v.id}>{v.thumbnail&&<img src={v.thumbnail} alt="" onError={e=>{const img=e.currentTarget;if(!img.dataset.fallback){img.dataset.fallback='1';img.src=`https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`;}else{img.style.display='none';}}} />}<div className="video-copy"><b>{v.title}</b><span>{v.channel} · {v.niche} · оценка {v.score}/100</span><small>{v.views.toLocaleString("ru-RU")} просмотров · {v.likes.toLocaleString("ru-RU")} лайков · {v.comments.toLocaleString("ru-RU")} комментариев</small><small>В среднем {v.viewsPerHour.toLocaleString("ru-RU")} просмотров/час · вовлечённость {v.engagementRate}%</small><a href={v.url} target="_blank" rel="noreferrer">Открыть ролик на YouTube ↗</a><button type="button" className="secondary-button" onClick={()=>void start(v.url)} disabled={busy||!session}>{busy&&url===v.url?'Отправляем на анализ…':'Нарезать это видео'}</button></div></article>)}
           {trackingHistory.length>0&&<div className="tracking-history"><h4>Динамика отслеживаемых видео</h4>{trackingHistory.map(item=><p key={item.videoId}><b>{item.title}</b> — {item.previousViews===null?'Первый снимок, ожидаем следующий':`+${Math.max(0,item.viewsDelta||0).toLocaleString("ru-RU")} просмотров с прошлого снимка · ${item.viewsPerHourSinceLast} в час`}</p>)}</div>}
         </div>}
         {videoNote&&<p className="muted niche-note">{videoNote}</p>}
