@@ -26,12 +26,12 @@ export async function POST(req: Request) {
     const fileName = String(body?.fileName || 'video').slice(0, 180);
     const mimeType = String(body?.mimeType || '').toLowerCase();
     const size = Number(body?.size || 0);
-    const allowed = ['video/mp4', 'video/webm', 'video/quicktime'];
+    const allowed = ['video/mp4', 'video/webm'];
     if (!path || path.length > 500 || !path.startsWith(auth.user.id + '/') || path.includes('..')) {
       return NextResponse.json({ message: 'Недопустимый путь файла.' }, { status: 400 });
     }
     if (!allowed.includes(mimeType) || !Number.isFinite(size) || size <= 0 || size > 50 * 1024 * 1024) {
-      return NextResponse.json({ message: 'Поддерживаются MP4, WebM и MOV размером до 50 МБ.' }, { status: 400 });
+      return NextResponse.json({ message: 'Поддерживаются MP4 и WebM размером до 50 МБ.' }, { status: 400 });
     }
 
     const { data: file, error: fileError } = await supabase.storage.from('clipmaster-media').download(path);
