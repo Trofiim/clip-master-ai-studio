@@ -287,7 +287,7 @@ export default function Home() {
   async function uploadToLibrary() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!uploadFile) { setStatus('Выберите видеофайл.'); return; }
-    if (!['video/mp4','video/webm','video/quicktime'].includes(uploadFile.type)) { setStatus('Поддерживаются MP4, WebM и MOV.'); return; }
+    if (!['video/mp4','video/webm'].includes(uploadFile.type)) { setStatus('Поддерживаются MP4 и WebM.'); return; }
     if (uploadFile.size > 50 * 1024 * 1024) { setStatus('Файл превышает текущий лимит облачного хранилища 50 МБ.'); return; }
     setUploadBusy(true); setStatus('Загружаем исходник в личное облако…');
     try {
