@@ -316,7 +316,11 @@ export default function Home() {
 
   async function start(selectedUrl = url) {
     const targetUrl = selectedUrl.trim();
-    if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
+    if (!session) {
+      setStatus('Чтобы запустить AI-анализ и сохранить клипы, сначала войдите в аккаунт ClipMaster.');
+      document.querySelector('.auth-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     if (!targetUrl) { setStatus('Вставьте ссылку на видео.'); return; }
     if (!/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(targetUrl)) { setStatus('Вставьте корректную ссылку YouTube.'); return; }
     setUrl(targetUrl);
@@ -386,7 +390,7 @@ export default function Home() {
           <div className="auth-actions"><button className="secondary-button" onClick={()=>void captureVideoSnapshots()} disabled={!session||trackingBusy}>{trackingBusy?'Сохраняем…':'Снять статистику сейчас'}</button><button type="button" className="secondary-button" onClick={()=>setTrackingEnabled(v=>!v)} disabled={!session}>{trackingEnabled?'Выключить мониторинг':'Мониторинг каждые 30 минут'}</button></div>
           {!session&&<p className="muted">Войди в аккаунт, чтобы сохранять историю изменений.</p>}
           {trackingMessage&&<div className="status">{trackingMessage}</div>}
-          {videoItems.map(v=><article key={v.id}>{v.thumbnail&&<img src={v.thumbnail} alt="" onError={e=>{const img=e.currentTarget;if(!img.dataset.fallback){img.dataset.fallback='1';img.src=`https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`;}else{img.style.display='none';}}} />}<div className="video-copy"><b>{v.title}</b><span>{v.channel} · {v.niche} · оценка {v.score}/100</span><small>{v.views.toLocaleString("ru-RU")} просмотров · {v.likes.toLocaleString("ru-RU")} лайков · {v.comments.toLocaleString("ru-RU")} комментариев</small><small>В среднем {v.viewsPerHour.toLocaleString("ru-RU")} просмотров/час · вовлечённость {v.engagementRate}%</small><a href={v.url} target="_blank" rel="noreferrer">Открыть ролик на YouTube ↗</a><button type="button" className="secondary-button" onClick={()=>void start(v.url)} disabled={busy||!session}>{busy&&url===v.url?'Отправляем на анализ…':'Нарезать это видео'}</button></div></article>)}
+          {videoItems.map(v=><article key={v.id}>{v.thumbnail&&<img src={v.thumbnail} alt="" onError={e=>{const img=e.currentTarget;if(!img.dataset.fallback){img.dataset.fallback='1';img.src=`https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`;}else{img.style.display='none';}}} />}<div className="video-copy"><b>{v.title}</b><span>{v.channel} · {v.niche} · оценка {v.score}/100</span><small>{v.views.toLocaleString("ru-RU")} просмотров · {v.likes.toLocaleString("ru-RU")} лайков · {v.comments.toLocaleString("ru-RU")} комментариев</small><small>В среднем {v.viewsPerHour.toLocaleString("ru-RU")} просмотров/час · вовлечённость {v.engagementRate}%</small><a href={v.url} target="_blank" rel="noreferrer">Открыть ролик на YouTube ↗</a><button type="button" className="secondary-button" onClick={()=>void start(v.url)} disabled={busy}>{busy&&url===v.url?'Отправляем на анализ…':session?'Нарезать это видео':'Войти, чтобы нарезать'}</button></div></article>)}
           {trackingHistory.length>0&&<div className="tracking-history"><h4>Динамика отслеживаемых видео</h4>{trackingHistory.map(item=><p key={item.videoId}><b>{item.title}</b> — {item.previousViews===null?'Первый снимок, ожидаем следующий':`+${Math.max(0,item.viewsDelta||0).toLocaleString("ru-RU")} просмотров с прошлого снимка · ${item.viewsPerHourSinceLast} в час`}</p>)}</div>}
         </div>}
         {videoNote&&<p className="muted niche-note">{videoNote}</p>}
