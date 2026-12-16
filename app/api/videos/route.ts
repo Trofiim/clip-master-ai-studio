@@ -112,7 +112,9 @@ export async function POST(request:Request) {
     // Remove extremely weak signals, but keep smaller channels when their early
     // average view velocity or engagement is already promising.
     const qualified=ranked.filter((video:any)=>
-      video.views>=100 || video.viewsPerHour>=5 || video.engagementRate>=0.5
+      video.views>=100 ||
+      (video.views>=50 && video.viewsPerHour>=10) ||
+      (video.views>=30 && video.viewsPerHour>=5 && video.engagementRate>=2)
     );
     const videos=removeNearDuplicates(qualified).slice(0,15);
 
