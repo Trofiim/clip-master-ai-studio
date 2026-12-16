@@ -47,6 +47,10 @@ export default function Home() {
   const [authBusy,setAuthBusy] = useState(false);
   const [url,setUrl] = useState('');
   const [sourceUrl,setSourceUrl] = useState('');
+  const [sourceMode,setSourceMode] = useState<'youtube'|'twitch'|'upload'>('youtube');
+  const [twitchUrl,setTwitchUrl] = useState('');
+  const [uploadFile,setUploadFile] = useState<File|null>(null);
+  const [uploadBusy,setUploadBusy] = useState(false);
   const [count,setCount] = useState('5');
   const [duration,setDuration] = useState('30');
   const [ratio,setRatio] = useState('9:16');
@@ -279,11 +283,41 @@ export default function Home() {
     } catch { setAuthMessage('Не удалось связаться с облачным импортёром.'); }
   }
 
+  async function uploadToLibrary() {
+    if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
+    if (!uploadFile) { setStatus('Выберите видеофайл.'); return; }
+    if (!['video/mp4','video/webm','video/quicktime'].includes(uploadFile.type)) { setStatus('Поддерживаются MP4, WebM и MOV.'); return; }
+    if (uploadFile.size > 50 * 1024 * 1024) { setStatus('Файл превышает текущий лимит облачного хранилища 50 МБ.'); return; }
+    setUploadBusy(true); setStatus('Загружаем исходник в личное облако…');
+    try {
+      const safeName = uploadFile.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'video.mp4';
+      const path = `${session.user.id}/${crypto.randomUUID()}/${safeName}`;
+      const storage = getSupabaseBrowserClient().storage.from('clipmaster-media');
+      const uploaded = await storage.upload(path, uploadFile, {contentType:uploadFile.type, upsert:false});
+      if (uploaded.error) throw uploaded.error;
+      const response = await fetch('/api/library/upload', {method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({path,fileName:uploadFile.name,mimeType:uploadFile.type,size:uploadFile.size,count:Number(count),duration:Number(duration),ratio,style})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Не удалось сохранить запись в библиотеке.');
+      setStatus('Исходник сохранён в личном облаке. Автоматическая расшифровка и AI-анализ загруженных файлов — следующий этап интеграции.');
+      setUploadFile(null);
+      const picker = document.getElementById('clipmaster-upload') as HTMLInputElement | null; if (picker) picker.value='';
+      await refreshJobs(session.access_token);
+    } catch (error:any) { setStatus(error?.message || 'Не удалось загрузить видео.'); }
+    finally { setUploadBusy(false); }
+  }
+
+  async function startTwitch() {
+    const value=twitchUrl.trim();
+    if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
+    if (!/^https:\/\/(www\.)?(twitch\.tv|clips\.twitch\.tv)\//i.test(value)) { setStatus('Вставьте корректную публичную ссылку Twitch VOD или Clip.'); return; }
+    setStatus('Ссылка Twitch распознана. Для получения видео и субтитров ещё требуется подключить официальный Twitch API и разрешённый доступ к исходнику. Задание пока не отправлено, чтобы не создавать пустой проект.');
+  }
+
   async function start(selectedUrl = url) {
     const targetUrl = selectedUrl.trim();
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!targetUrl) { setStatus('Вставьте ссылку на видео.'); return; }
-    if (!/youtube\.com|youtu\.be/i.test(targetUrl)) { setStatus('Пока принимаются ссылки YouTube.'); return; }
+    if (!/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(targetUrl)) { setStatus('Вставьте корректную ссылку YouTube.'); return; }
     setUrl(targetUrl);
     setBusy(true); setStatus('Получаем субтитры и отправляем анализ в бесплатную очередь AI…'); setClips([]);
     try {
@@ -326,7 +360,7 @@ export default function Home() {
       {authMessage&&<div className="status">{authMessage}</div>}
     </section>
     <section className="panel niche-panel">
-      <div className="step"><span>01</span><div><h2>Контроль ниш и трендов</h2><p>Выбери направления для поиска. Настройки сохраняются в этом браузере.</p></div></div>
+      <div className="step"><span>01</span><div><h2>Поиск по нишам и трендам</h2><p>Выбери направления для поиска. Настройки сохраняются в этом браузере.</p></div></div>
       <div className="trend-global">
         <label>Основной язык<select value={trendLanguage} onChange={e=>setTrendLanguage(e.target.value)}><option>Любой</option><option>Русский</option><option>Английский</option><option>Испанский</option><option>Немецкий</option></select></label>
         <label>Основной регион<select value={trendRegion} onChange={e=>setTrendRegion(e.target.value)}><option>Весь мир</option><option>США</option><option>Великобритания</option><option>Европа</option><option>Россия</option><option>Беларусь</option><option>Казахстан</option></select></label>
@@ -358,10 +392,13 @@ export default function Home() {
       </div>}
       <p className="muted niche-note">Трендовые темы и их поисковый интерес поступают из Google Trends. Для поиска конкретных роликов и их статистики нужен YouTube Data API key в настройках Preview Vercel.</p>
     </section>
-    <section className="panel">
-      <div className="step"><span>01</span><div><h2>Источник видео</h2><p>Публичная ссылка YouTube с доступными субтитрами</p></div></div>
-      <input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/>
-      <div className="step second"><span>03</span><div><h2>Настройки клипов</h2><p>Настрой результат</p></div></div>
+    <section className="panel source-panel">
+      <div className="step"><span>02</span><div><h2>Добавить видео в общую библиотеку</h2><p>Один редактор для всех источников. Выбери способ добавления материала.</p></div></div>
+      <div className="auth-actions source-tabs"><button type="button" className={sourceMode==='youtube'?'':'secondary-button'} onClick={()=>setSourceMode('youtube')}>YouTube</button><button type="button" className={sourceMode==='twitch'?'':'secondary-button'} onClick={()=>setSourceMode('twitch')}>Twitch</button><button type="button" className={sourceMode==='upload'?'':'secondary-button'} onClick={()=>setSourceMode('upload')}>Загрузить файл</button></div>
+      {sourceMode==='youtube'&&<div className="source-entry"><label>Ссылка на YouTube<input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/></label><button onClick={()=>void start()} disabled={busy||!session}>{busy?'Анализируем…':'✦ Анализировать видео'}</button><p className="muted">AI анализирует доступные субтитры, выбирает лучшие моменты и сохраняет проект в облаке. Для создания MP4 нужен разрешённый исходный файл.</p></div>}
+      {sourceMode==='twitch'&&<div className="source-entry"><label>Ссылка на Twitch VOD или Clip<input className="url" type="url" placeholder="https://www.twitch.tv/videos/..." value={twitchUrl} onChange={e=>setTwitchUrl(e.target.value)}/></label><button onClick={()=>void startTwitch()} disabled={!session}>Проверить ссылку Twitch</button><p className="muted">Интерфейс источника добавлен. Реальный импорт Twitch подключим через официальный Twitch API и доступ к разрешённому видео; сейчас ссылка не запускает фиктивную обработку.</p></div>}
+      {sourceMode==='upload'&&<div className="source-entry"><label>Видео с устройства<input id="clipmaster-upload" className="url" type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label><p className="muted">Файл загрузится напрямую в приватное облако Supabase. Текущий лимит — 50 МБ. AI-транскрибация локальных файлов ещё не подключена.</p><button onClick={()=>void uploadToLibrary()} disabled={uploadBusy||!session||!uploadFile}>{uploadBusy?'Загружаем…':'Сохранить в облачную библиотеку'}</button></div>}
+      <div className="step second"><span>03</span><div><h2>Настройки клипов</h2><p>Общие настройки редактора для добавляемых видео</p></div></div>
       <div className="settings">
         <label>Количество клипов<select value={count} onChange={e=>setCount(e.target.value)}>{['3','5','10','15','20'].map(x=><option key={x}>{x}</option>)}</select></label>
         <label>Длительность<select value={duration} onChange={e=>setDuration(e.target.value)}>{['15','30','45','60','90'].map(x=><option key={x} value={x}>{x} секунд</option>)}</select></label>
@@ -374,7 +411,6 @@ export default function Home() {
         <div><b>▶ YouTube Shorts</b><small>Подключение официальной публикации — следующий этап.</small></div>
         <div><b>♪ TikTok · ◎ Reels</b><small>Нужны OAuth-доступы и разрешения платформ.</small></div>
       </div>
-      <button onClick={start} disabled={busy || !session}>{busy?'Анализируем…':'✦  Найти лучшие моменты'}</button>
       {status&&<div className="status">{status}</div>}
     </section>
     {clips.length>0&&<section className="panel results"><h2>Найденные моменты</h2><p>Таймкоды сохранены в облаке. Перед созданием MP4 нужен источник видео, который разрешено обрабатывать.</p>{clips.map((c,i)=><article key={i}><h3>{i+1}. {c.title}</h3><b>{time(c.start_seconds)} – {time(c.end_seconds)}</b><p>{c.hook}</p><small>{c.reason}</small></article>)}</section>}
