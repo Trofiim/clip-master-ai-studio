@@ -11,13 +11,13 @@ const LANGUAGE_CODES: Record<string,string> = {
 };
 
 function isoDurationSeconds(value:string) {
-  const match=value.match(/PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?/);
+  const match=value.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   return match ? Number(match[1]||0)*3600+Number(match[2]||0)*60+Number(match[3]||0) : 0;
 }
 
 function titleTokens(value:string) {
   return new Set(value.toLocaleLowerCase().normalize('NFKC')
-    .replace(/[^\\p{L}\\p{N}]+/gu,' ').trim().split(/\\s+/)
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(/\s+/)
     .filter(token=>token.length>2));
 }
 
