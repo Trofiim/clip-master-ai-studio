@@ -78,7 +78,11 @@ export default function Home() {
   const [videoBusy,setVideoBusy] = useState(false);
   const [videoError,setVideoError] = useState('');
   const [videoNote,setVideoNote] = useState('');
-  const [videoItems,setVideoItems] = useState<Array<{id:string;title:string;channel:string;publishedAt:string;thumbnail:string;views:number;likes:number;comments:number;viewsPerHour:number;engagementRate:number;score:number;niche:string;url:string}>>([]);
+  const [videoItems,setVideoItems] = useState<Array<{id:string;title:string;channel:string;publishedAt:string;thumbnail:string;views:number;likes:number;comments:number;viewsPerHour:number;engagementRate:number;score:number;niche:string;region?:string;url:string}>>([]);
+  const [trackingBusy,setTrackingBusy] = useState(false);
+  const [trackingEnabled,setTrackingEnabled] = useState(false);
+  const [trackingMessage,setTrackingMessage] = useState('');
+  const [trackingHistory,setTrackingHistory] = useState<Array<{videoId:string;title:string;channel:string;niche:string;views:number;previousViews:number|null;viewsDelta:number|null;viewsPerHourSinceLast:number|null;samples:number;capturedAt:string}>>([]);
   const time = (n:number) => {
     const s = Math.max(0,Math.round(Number(n)||0));
     return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
@@ -161,6 +165,40 @@ export default function Home() {
   }
 
   const accessToken = useMemo(() => session?.access_token || '', [session?.access_token]);
+
+  async function loadTrackingHistory(token=accessToken) {
+    if (!token) return;
+    try {
+      const response=await fetch('/api/tracking/snapshots',{headers:{Authorization:`Bearer ${token}`}});
+      const data=await response.json();
+      if (response.ok) setTrackingHistory(data.videos||[]);
+    } catch {}
+  }
+
+  async function captureVideoSnapshots(token=accessToken) {
+    if (!token || !videoItems.length || trackingBusy) return;
+    setTrackingBusy(true); setTrackingMessage('');
+    try {
+      const response=await fetch('/api/tracking/snapshots',{
+        method:'POST',
+        headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},
+        body:JSON.stringify({videos:videoItems.map(v=>({id:v.id,title:v.title,channel:v.channel,niche:v.niche,region:v.region}))})
+      });
+      const data=await response.json();
+      if (!response.ok) throw new Error(data.message||'Не удалось сохранить статистику.');
+      setTrackingMessage(`Сохранено новых снимков: ${data.saved}. Следующий снимок можно сделать через 30 минут.`);
+      await loadTrackingHistory(token);
+    } catch(error:any) { setTrackingMessage(error?.message||'Ошибка сохранения статистики.'); }
+    finally { setTrackingBusy(false); }
+  }
+
+  useEffect(() => {
+    if (!trackingEnabled || !accessToken || !videoItems.length) return;
+    const timer=window.setInterval(()=>{void captureVideoSnapshots(accessToken);},30*60*1000);
+    return ()=>window.clearInterval(timer);
+  },[trackingEnabled,accessToken,videoItems.length]);
+
+  useEffect(() => { if (accessToken) void loadTrackingHistory(accessToken); },[accessToken]);
 
   async function refreshJobs(token = accessToken) {
     if (!token) { setJobs([]); return; }
@@ -308,7 +346,11 @@ export default function Home() {
         <button className="secondary-button" onClick={()=>void findVideos()} disabled={videoBusy}>{videoBusy?"Ищем и оцениваем ролики…":"Найти конкретные видео и оценить статистику"}</button>
         {videoError&&<div className="status">{videoError}</div>}
         {videoItems.length>0&&<div className="video-results"><h3>Перспективные видео</h3><p className="muted">Рейтинг учитывает средний темп просмотров с момента публикации и вовлечённость. Это не подтверждённый рост просмотров.</p>
+          <div className="auth-actions"><button className="secondary-button" onClick={()=>void captureVideoSnapshots()} disabled={!session||trackingBusy}>{trackingBusy?'Сохраняем…':'Снять статистику сейчас'}</button><button type="button" className="secondary-button" onClick={()=>setTrackingEnabled(v=>!v)} disabled={!session}>{trackingEnabled?'Выключить мониторинг':'Мониторинг каждые 30 минут'}</button></div>
+          {!session&&<p className="muted">Войди в аккаунт, чтобы сохранять историю изменений.</p>}
+          {trackingMessage&&<div className="status">{trackingMessage}</div>}
           {videoItems.map(v=><article key={v.id}>{v.thumbnail&&<img src={v.thumbnail} alt="" />}<div className="video-copy"><b>{v.title}</b><span>{v.channel} · {v.niche} · оценка {v.score}/100</span><small>{v.views.toLocaleString("ru-RU")} просмотров · {v.likes.toLocaleString("ru-RU")} лайков · {v.comments.toLocaleString("ru-RU")} комментариев</small><small>В среднем {v.viewsPerHour.toLocaleString("ru-RU")} просмотров/час · вовлечённость {v.engagementRate}%</small><a href={v.url} target="_blank" rel="noreferrer">Открыть ролик на YouTube ↗</a></div></article>)}
+          {trackingHistory.length>0&&<div className="tracking-history"><h4>Динамика отслеживаемых видео</h4>{trackingHistory.map(item=><p key={item.videoId}><b>{item.title}</b> — {item.previousViews===null?'Первый снимок, ожидаем следующий':`+${Math.max(0,item.viewsDelta||0).toLocaleString("ru-RU")} просмотров с прошлого снимка · ${item.viewsPerHourSinceLast} в час`}</p>)}</div>}
         </div>}
         {videoNote&&<p className="muted niche-note">{videoNote}</p>}
       </div>}
