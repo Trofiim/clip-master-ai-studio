@@ -109,9 +109,13 @@ export async function POST(request:Request) {
       };
     }).sort((a:any,b:any)=>b.score-a.score);
 
+    // YouTube Shorts can be up to 3 minutes. Keep only long-form videos
+    // (at least 3:01) so the niche discovery feed is not filled with Shorts.
+    const longForm=ranked.filter((video:any)=>video.durationSeconds>180);
+
     // Remove extremely weak signals, but keep smaller channels when their early
     // average view velocity or engagement is already promising.
-    const qualified=ranked.filter((video:any)=>
+    const qualified=longForm.filter((video:any)=>
       video.views>=100 ||
       (video.views>=50 && video.viewsPerHour>=10) ||
       (video.views>=30 && video.viewsPerHour>=5 && video.engagementRate>=2)
@@ -120,8 +124,10 @@ export async function POST(request:Request) {
 
     return NextResponse.json({
       videos,source:'YouTube Data API',checkedAt:new Date().toISOString(),
-      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Слабые сигналы отсекаются; похожие названия объединяются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
+      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Видео короче 3:01 (Shorts и короткие ролики) отсекаются; слабые сигналы фильтруются, похожие названия объединяются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
+      minDurationSeconds:181,
       filteredOut:ranked.length-qualified.length,
+      shortsFilteredOut:ranked.length-longForm.length,
       duplicatesRemoved:qualified.length-videos.length,
     },{headers:{'Cache-Control':'no-store'}});
   } catch(error:any) {
