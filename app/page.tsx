@@ -279,10 +279,12 @@ export default function Home() {
     } catch { setAuthMessage('Не удалось связаться с облачным импортёром.'); }
   }
 
-  async function start() {
+  async function start(selectedUrl = url) {
+    const targetUrl = selectedUrl.trim();
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
-    if (!url.trim()) { setStatus('Вставьте ссылку на видео.'); return; }
-    if (!/youtube\.com|youtu\.be/i.test(url)) { setStatus('Пока принимаются ссылки YouTube.'); return; }
+    if (!targetUrl) { setStatus('Вставьте ссылку на видео.'); return; }
+    if (!/youtube\\.com|youtu\\.be/i.test(targetUrl)) { setStatus('Пока принимаются ссылки YouTube.'); return; }
+    setUrl(targetUrl);
     setBusy(true); setStatus('Получаем субтитры и отправляем анализ в бесплатную очередь AI…'); setClips([]);
     try {
       const response = await fetch('/api/analyze',{
