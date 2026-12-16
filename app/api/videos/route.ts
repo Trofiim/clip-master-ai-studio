@@ -74,7 +74,7 @@ export async function POST(request:Request) {
     const searchCandidates=searches.reduce((sum,s)=>sum+s.items.length,0);
     const ids=[...new Set(searches.flatMap(s=>s.items.map((item:any)=>item?.id?.videoId).filter(Boolean)))].slice(0,50);
     const searchWindowDays=Math.max(1,...niches.map(n=>Math.min(30,Number(n.freshness)||7)));
-    const diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:0,longVideos:0,shortsFilteredOut:0,weakFilteredOut:0,duplicatesRemoved:0,searchWindowDays,minDurationSeconds:181};
+    let diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:0,longVideos:0,shortsFilteredOut:0,weakFilteredOut:0,duplicatesRemoved:0,searchWindowDays,minDurationSeconds:181};
     if(!ids.length) return NextResponse.json({videos:[],source:'YouTube Data API',checkedAt:new Date().toISOString(),message:'YouTube не вернул кандидатов за выбранный период. Попробуй увеличить свежесть до 14 или 30 дней либо изменить тему.',diagnostics});
 
     const detailsParams=new URLSearchParams({part:'snippet,statistics,contentDetails',id:ids.join(','),key});
@@ -125,7 +125,7 @@ export async function POST(request:Request) {
       (video.views>=30 && video.viewsPerHour>=5 && video.engagementRate>=2)
     );
     const videos=removeNearDuplicates(qualified).slice(0,15);
-    const diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:ranked.length,longVideos:longForm.length,shortsFilteredOut:ranked.length-longForm.length,weakFilteredOut:longForm.length-qualified.length,duplicatesRemoved:qualified.length-videos.length,searchWindowDays,minDurationSeconds:181};
+    diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:ranked.length,longVideos:longForm.length,shortsFilteredOut:ranked.length-longForm.length,weakFilteredOut:longForm.length-qualified.length,duplicatesRemoved:qualified.length-videos.length,searchWindowDays,minDurationSeconds:181};
 
     return NextResponse.json({
       videos,diagnostics,source:'YouTube Data API',checkedAt:new Date().toISOString(),
