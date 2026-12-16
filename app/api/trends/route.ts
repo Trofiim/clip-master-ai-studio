@@ -181,7 +181,7 @@ export async function POST(request:Request) {
     }
     const unique=new Map<string,typeof trends[number]>();
     for(const item of trends){
-      const key=item.title.toLocaleLowerCase().normalize('NFKC').replace(/[^\\p{L}\\p{N}]+/gu,' ').trim();
+      const key=item.title.toLocaleLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
       const old=unique.get(key);
       if(!old||item.score>old.score) unique.set(key,item);
     }
