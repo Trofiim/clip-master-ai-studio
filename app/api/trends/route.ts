@@ -180,7 +180,11 @@ export async function POST(request:Request) {
       resultSource='YouTube Data API (поиск по нишам)';
     }
     const unique=new Map<string,typeof trends[number]>();
-    for(const item of trends){const key=item.title.toLowerCase();const old=unique.get(key);if(!old||item.score>old.score)unique.set(key,item);}
+    for(const item of trends){
+      const key=item.title.toLocaleLowerCase().normalize('NFKC').replace(/[^\\p{L}\\p{N}]+/gu,' ').trim();
+      const old=unique.get(key);
+      if(!old||item.score>old.score) unique.set(key,item);
+    }
     const result=[...unique.values()].sort((a,b)=>b.score-a.score).slice(0,40);
     return NextResponse.json({trends:result,source:resultSource,region:region,checkedAt:new Date().toISOString(),message:result.length?'':'В выбранных нишах пока не найдено свежих тем или видео. Попробуй изменить язык, регион или период свежести.'},{headers:{'Cache-Control':'s-maxage=900, stale-while-revalidate=1800'}});
   } catch(error:any) {
