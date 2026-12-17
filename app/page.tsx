@@ -36,7 +36,7 @@ const statusLabel: Record<string,string> = {
   queued: 'В очереди',
   reading_captions: 'Получаем субтитры',
   analyzing: 'AI анализирует (бесплатная очередь)',
-  awaiting_source: 'Анализ завершён · нужен разрешённый исходник для MP4',
+  awaiting_source: 'Исходник сохранён · выберите фрагменты и запустите монтаж',
   processing: 'Создаём клипы',
   ready: 'Готово',
   failed: 'Ошибка',
@@ -267,7 +267,7 @@ export default function Home() {
         body:JSON.stringify({jobId:job.id})
       });
       const data = await response.json();
-      setAuthMessage(data.message || (response.ok ? 'Облачная нарезка запущена.' : 'Не удалось получить видео.'));
+      setAuthMessage(data.message || (response.ok ? 'Импорт исходника запущен.' : 'Не удалось получить видео.'));
       if (response.ok) await refreshJobs(session.access_token);
     } catch { setAuthMessage('Не удалось связаться с облачным импортёром.'); }
   }
