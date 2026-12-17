@@ -13,6 +13,8 @@ type Clip = {
   hook: string;
   reason: string;
   status?: string;
+  storage_path?: string | null;
+  download_url?: string | null;
 };
 type Niche = { id:string; name:string; enabled:boolean; language:string; region:string; minViews:string; freshness:string; priority:string; };
 type Job = {
@@ -357,7 +359,9 @@ export default function Home() {
       return;
     }
     if (!targetUrl) { setStatus('Вставьте ссылку на видео.'); return; }
-    if (!/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(targetUrl)) { setStatus('Вставьте корректную ссылку YouTube.'); return; }
+    let parsedYouTube: URL; try { parsedYouTube = new URL(targetUrl); } catch { setStatus('Вставьте корректную ссылку YouTube.'); return; }
+    const youtubeHost = parsedYouTube.hostname.toLowerCase().replace(/^www\./, '');
+    if (!['youtube.com','m.youtube.com','music.youtube.com','youtu.be','youtube-nocookie.com'].includes(youtubeHost)) { setStatus('Вставьте корректную ссылку YouTube.'); return; }
     setUrl(targetUrl);
     setBusy(true); setStatus('Получаем субтитры и отправляем анализ в бесплатную очередь AI…'); setClips([]);
     try {
@@ -486,6 +490,7 @@ export default function Home() {
         {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}>
           <div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>
           {job.source_type !== 'user_upload' && <a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a>}
+          {clip.download_url && <a className="secondary-button" href={clip.download_url} download>Скачать MP4</a>}
           {clip.id && ['awaiting_source','failed'].includes(job.status) && <details><summary>Редактировать таймкоды и название</summary>
             <label>Название<input className="url" id={'clip-title-' + clip.id} defaultValue={clip.title}/></label>
             <div className="settings"><label>Начало, сек.<input className="url" id={'clip-start-' + clip.id} type="number" min="0" step="0.1" defaultValue={clip.start_seconds}/></label><label>Конец, сек.<input className="url" id={'clip-end-' + clip.id} type="number" min="0.1" step="0.1" defaultValue={clip.end_seconds}/></label></div>
