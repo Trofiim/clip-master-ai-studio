@@ -329,7 +329,7 @@ export default function Home() {
   async function uploadToLibrary() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!uploadFile) { setStatus('Выберите видеофайл.'); return; }
-    if (!['video/mp4','video/webm'].includes(uploadFile.type)) { setStatus('Поддерживаются MP4 и WebM.'); return; }
+    if (!['video/mp4','video/webm','video/quicktime'].includes(uploadFile.type)) { setStatus('Поддерживаются MP4, MOV и WebM.'); return; }
     if (uploadFile.size > 50 * 1024 * 1024) { setStatus('Файл превышает текущий лимит облачного хранилища 50 МБ.'); return; }
     setUploadBusy(true); setStatus('Загружаем исходник в личное облако…');
     try {
@@ -437,7 +437,7 @@ export default function Home() {
       <div className="step"><span>02</span><div><h2>Добавить видео в общую библиотеку</h2><p>Один редактор для всех источников. Выбери способ добавления материала.</p></div></div>
       <div className="auth-actions source-tabs"><button type="button" className={sourceMode==='youtube'?'':'secondary-button'} onClick={()=>setSourceMode('youtube')}>YouTube</button><button type="button" className={sourceMode==='upload'?'':'secondary-button'} onClick={()=>setSourceMode('upload')}>Загрузить файл</button></div>
       {sourceMode==='youtube'&&<div className="source-entry"><label>Ссылка на YouTube<input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/></label><button onClick={()=>void start()} disabled={busy||!session}>{busy?'Анализируем…':'✦ Анализировать видео'}</button><p className="muted">AI анализирует доступные субтитры, выбирает лучшие моменты и сохраняет проект в облаке. Для создания MP4 нужен разрешённый исходный файл.</p></div>}
-      {sourceMode==='upload'&&<div className="source-entry"><label>Видео с устройства<input id="clipmaster-upload" className="url" type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label><p className="muted">Файл загрузится напрямую в приватное облако Supabase. Текущий лимит — 50 МБ. AI-транскрибация локальных файлов ещё не подключена.</p><button onClick={()=>void uploadToLibrary()} disabled={uploadBusy||!session||!uploadFile}>{uploadBusy?'Загружаем…':'Сохранить в облачную библиотеку'}</button></div>}
+      {sourceMode==='upload'&&<div className="source-entry"><label>Видео с устройства<input id="clipmaster-upload" className="url" type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label><p className="muted">Файл MP4, MOV или WebM загрузится напрямую в приватное облако Supabase. Текущий лимит — 50 МБ. AI-транскрибация локальных файлов ещё не подключена.</p><button onClick={()=>void uploadToLibrary()} disabled={uploadBusy||!session||!uploadFile}>{uploadBusy?'Загружаем…':'Сохранить в облачную библиотеку'}</button></div>}
       <div className="step second"><span>03</span><div><h2>Настройки клипов</h2><p>Общие настройки редактора для добавляемых видео</p></div></div>
       <div className="settings">
         <label>Количество клипов<select value={count} onChange={e=>setCount(e.target.value)}>{['3','5','10','15','20'].map(x=><option key={x}>{x}</option>)}</select></label>
