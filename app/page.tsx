@@ -473,6 +473,14 @@ export default function Home() {
           </details>
         </div>}
         {job.source_type === 'user_upload' && <p className="muted">Исходник уже находится в приватном облаке. AI-транскрибация и подбор моментов для загруженных файлов ещё подключаются.</p>}
+        {job.source_storage_path && ['awaiting_source','failed'].includes(job.status) && <details className="source-actions">
+          <summary>Добавить фрагмент вручную</summary>
+          <p className="muted">Если AI не смог получить субтитры, укажи начало и конец фрагмента самостоятельно. Исходник уже находится в облаке.</p>
+          <label>Название<input className="url" id={'manual-title-' + job.id} defaultValue="Мой фрагмент"/></label>
+          <div className="settings"><label>Начало, сек.<input className="url" id={'manual-start-' + job.id} type="number" min="0" step="0.1" defaultValue="0"/></label><label>Конец, сек.<input className="url" id={'manual-end-' + job.id} type="number" min="0.1" step="0.1" defaultValue={String(job.target_duration_seconds || 30)}/></label></div>
+          <button className="secondary-button" onClick={()=>void addManualClip(job)}>Добавить фрагмент</button>
+        </details>}
+        {job.source_storage_path && (job.clips||[]).length>0 && ['awaiting_source','failed'].includes(job.status) && <button className="render-button" onClick={()=>void renderJob(job)}>Создать MP4 из выбранных фрагментов</button>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
         {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}>
           <div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>
