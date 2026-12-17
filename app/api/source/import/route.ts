@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     try {
       const response=await fetch(worker.replace(/\/$/,'')+'/import',{method:'POST',headers:{'Content-Type':'application/json','X-Worker-Secret':secret},body:JSON.stringify({job_id:jobId,source_url:sourceUrl}),signal:AbortSignal.timeout(20000)});
       if(!response.ok) throw new Error('worker rejected');
-      return NextResponse.json({message:'Облачный импорт принят. Сервер загрузит исходник в Supabase и затем создаст клипы.',jobId,status:'processing'},{status:202});
+      return NextResponse.json({message:'Облачный импорт принят. Сервер сохранит исходник в Supabase; после этого выберите фрагменты и отдельно запустите монтаж.',jobId,status:'processing'},{status:202});
     } catch {
       await sb.from('video_jobs').update({status:'awaiting_source'}).eq('id',jobId).eq('user_id',auth.user.id);
       return NextResponse.json({message:'Не удалось связаться с облачным импортёром. Попробуйте позже.'},{status:503});
