@@ -153,8 +153,8 @@ def run_youtube_import(job_id,youtube_url):
     source=Path(tmp)/"source-video.mp4"
     fetch_authorized_video(download_url,str(source))
     storage_path=upload_source_in_parts(source,user_id,job_id)
-   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
-  run_render(job_id)
+   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
+  # Source import is complete. The user must review/add clips before rendering.
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception: pass
