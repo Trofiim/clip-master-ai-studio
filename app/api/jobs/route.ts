@@ -173,7 +173,7 @@ export async function GET(req: Request) {
   const enrichedJobs = await Promise.all((data || []).map(async (job: any) => ({
     ...job,
     clips: await Promise.all((job.clips || []).map(async (clip: any) => {
-      if (!clip.storage_path || !String(clip.storage_path).startsWith(authData.user.id + '/')) return clip;
+      if (!clip.storage_path || !String(clip.storage_path).startsWith(authData.user.id + '/') || !String(clip.storage_path).toLowerCase().endsWith('.mp4')) return clip;
       try {
         const { data: signed } = await supabase.storage.from('clipmaster-media').createSignedUrl(
           clip.storage_path, 3600,
