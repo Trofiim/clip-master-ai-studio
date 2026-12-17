@@ -48,8 +48,7 @@ export default function Home() {
   const [authBusy,setAuthBusy] = useState(false);
   const [url,setUrl] = useState('');
   const [sourceUrl,setSourceUrl] = useState('');
-  const [sourceMode,setSourceMode] = useState<'youtube'|'twitch'|'upload'>('youtube');
-  const [twitchUrl,setTwitchUrl] = useState('');
+  const [sourceMode,setSourceMode] = useState<'youtube'|'upload'>('youtube');
   const [uploadFile,setUploadFile] = useState<File|null>(null);
   const [uploadBusy,setUploadBusy] = useState(false);
   const [count,setCount] = useState('5');
@@ -308,13 +307,6 @@ export default function Home() {
     finally { setUploadBusy(false); }
   }
 
-  async function startTwitch() {
-    const value=twitchUrl.trim();
-    if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
-    if (!/^https:\/\/(www\.)?(twitch\.tv|clips\.twitch\.tv)\//i.test(value)) { setStatus('Вставьте корректную публичную ссылку Twitch VOD или Clip.'); return; }
-    setStatus('Ссылка Twitch распознана. Для получения видео и субтитров ещё требуется подключить официальный Twitch API и разрешённый доступ к исходнику. Задание пока не отправлено, чтобы не создавать пустой проект.');
-  }
-
   async function start(selectedUrl = url) {
     const targetUrl = selectedUrl.trim();
     if (!session) {
@@ -349,7 +341,7 @@ export default function Home() {
     <section className="hero">
       <p className="eyebrow">AI VIDEO CONTENT STUDIO</p>
       <h1>Превращай длинные видео<br/><em>в короткие клипы</em></h1>
-      <p className="lead">Ищи перспективные темы, добавляй YouTube и Twitch-ссылки или загружай свои видео. Все материалы собраны в одной облачной библиотеке.</p>
+      <p className="lead">Ищи перспективные темы, добавляй YouTube-ссылки или загружай свои видео. Все материалы собраны в одной облачной библиотеке.</p>
     </section>
     <section className="panel auth-panel">
       <div className="step"><span>00</span><div><h2>{session ? 'Облачный аккаунт подключён' : 'Вход в ClipMaster'}</h2><p>{session ? session.user.email : 'Создай аккаунт или войди, чтобы сохранять задания в личном облаке.'}</p></div></div>
@@ -401,9 +393,8 @@ export default function Home() {
     </section>
     <section className="panel source-panel">
       <div className="step"><span>02</span><div><h2>Добавить видео в общую библиотеку</h2><p>Один редактор для всех источников. Выбери способ добавления материала.</p></div></div>
-      <div className="auth-actions source-tabs"><button type="button" className={sourceMode==='youtube'?'':'secondary-button'} onClick={()=>setSourceMode('youtube')}>YouTube</button><button type="button" className={sourceMode==='twitch'?'':'secondary-button'} onClick={()=>setSourceMode('twitch')}>Twitch</button><button type="button" className={sourceMode==='upload'?'':'secondary-button'} onClick={()=>setSourceMode('upload')}>Загрузить файл</button></div>
+      <div className="auth-actions source-tabs"><button type="button" className={sourceMode==='youtube'?'':'secondary-button'} onClick={()=>setSourceMode('youtube')}>YouTube</button><button type="button" className={sourceMode==='upload'?'':'secondary-button'} onClick={()=>setSourceMode('upload')}>Загрузить файл</button></div>
       {sourceMode==='youtube'&&<div className="source-entry"><label>Ссылка на YouTube<input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/></label><button onClick={()=>void start()} disabled={busy||!session}>{busy?'Анализируем…':'✦ Анализировать видео'}</button><p className="muted">AI анализирует доступные субтитры, выбирает лучшие моменты и сохраняет проект в облаке. Для создания MP4 нужен разрешённый исходный файл.</p></div>}
-      {sourceMode==='twitch'&&<div className="source-entry"><label>Ссылка на Twitch VOD или Clip<input className="url" type="url" placeholder="https://www.twitch.tv/videos/..." value={twitchUrl} onChange={e=>setTwitchUrl(e.target.value)}/></label><button onClick={()=>void startTwitch()} disabled={!session}>Проверить ссылку Twitch</button><p className="muted">Интерфейс источника добавлен. Реальный импорт Twitch подключим через официальный Twitch API и доступ к разрешённому видео; сейчас ссылка не запускает фиктивную обработку.</p></div>}
       {sourceMode==='upload'&&<div className="source-entry"><label>Видео с устройства<input id="clipmaster-upload" className="url" type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label><p className="muted">Файл загрузится напрямую в приватное облако Supabase. Текущий лимит — 50 МБ. AI-транскрибация локальных файлов ещё не подключена.</p><button onClick={()=>void uploadToLibrary()} disabled={uploadBusy||!session||!uploadFile}>{uploadBusy?'Загружаем…':'Сохранить в облачную библиотеку'}</button></div>}
       <div className="step second"><span>03</span><div><h2>Настройки клипов</h2><p>Общие настройки редактора для добавляемых видео</p></div></div>
       <div className="settings">
