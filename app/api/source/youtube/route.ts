@@ -36,6 +36,16 @@ export async function POST(req: Request) {
     }
 
     if (job.source_storage_path && job.source_storage_path.startsWith(auth.user.id + '/')) {
+      if (job.status === 'failed') {
+        const { error: restoreError } = await sb.from('video_jobs')
+          .update({ status: 'awaiting_source', error_message: null })
+          .eq('id', jobId)
+          .eq('user_id', auth.user.id)
+          .eq('status', 'failed');
+        if (restoreError) {
+          return NextResponse.json({ message: 'Исходник уже сохранён, но не удалось восстановить состояние задания.' }, { status: 500 });
+        }
+      }
       return NextResponse.json({
         message: 'Исходное видео уже сохранено в облаке. Добавьте или проверьте фрагменты в редакторе и нажмите «Запустить монтаж».',
         jobId,
