@@ -399,27 +399,47 @@ async function fetchSupadataTranscript(videoId: string): Promise<TranscriptResul
 }
 
 async function getTranscript(videoId: string): Promise<TranscriptResult> {
-  // Supadata is the preferred hosted transcript provider. It avoids relying on
-  // direct YouTube requests from Vercel data-center IP addresses.
-  if (process.env.SUPADATA_API_KEY) return fetchSupadataTranscript(videoId);
-  const playerResult = await fetchViaInnerTube(videoId) || await fetchViaWatchPage(videoId);
-  if (!playerResult) {
-    throw new Error('YouTube не передал серверу список дорожек субтитров. Субтитры могут быть видны в браузере, но YouTube иногда ограничивает автоматические запросы с серверов Vercel. Нужен отдельный канал получения субтитров или разрешённый прокси.');
+  // First try YouTube's own public caption tracks. This path does not consume
+  // Supadata credits or require a paid API token.
+  let youtubeError = '';
+  try {
+    const playerResult = await fetchViaInnerTube(videoId) || await fetchViaWatchPage(videoId);
+    if (playerResult) {
+      const tracks = getCaptionTracks(playerResult.player);
+      if (tracks.length) {
+        const track = chooseTrack(tracks, playerResult.player);
+        const segments = await downloadTranscript(track);
+        if (segments.length) {
+          return {
+            text: segments.map((segment) => segment.text).join(' '),
+            segments,
+            language: track.languageCode || 'unknown',
+            kind: track.kind === 'asr' ? 'asr' : 'manual',
+            source: playerResult.source,
+          };
+        }
+        youtubeError = 'YouTube нашёл дорожку, но не отдал её текст.';
+      } else {
+        youtubeError = 'В ответе YouTube нет дорожки субтитров.';
+      }
+    } else {
+      youtubeError = 'YouTube не передал серверу список дорожек субтитров.';
+    }
+  } catch (error: any) {
+    youtubeError = error?.message || 'Не удалось получить субтитры напрямую из YouTube.';
   }
-  const tracks = getCaptionTracks(playerResult.player);
-  if (!tracks.length) throw new Error('В ответе YouTube нет доступной дорожки субтитров. Проверьте, что видео публичное и не ограничено по возрасту или региону.');
-  const track = chooseTrack(tracks, playerResult.player);
-  const segments = await downloadTranscript(track);
-  if (!segments.length) {
-    throw new Error('YouTube нашёл дорожку субтитров, но не отдал её текст. Возможно, YouTube требует дополнительный токен доступа или ограничил запрос с сервера.');
+
+  // Paid/credit-based provider is only a fallback, never a hard dependency.
+  if (process.env.SUPADATA_API_KEY) {
+    try {
+      return await fetchSupadataTranscript(videoId);
+    } catch (error: any) {
+      const detail = error?.message || 'Supadata недоступен.';
+      throw new Error('Бесплатное получение субтитров напрямую из YouTube не сработало (' + youtubeError + '). Резервный Supadata также недоступен: ' + detail);
+    }
   }
-  return {
-    text: segments.map((segment) => segment.text).join(' '),
-    segments,
-    language: track.languageCode || 'unknown',
-    kind: track.kind === 'asr' ? 'asr' : 'manual',
-    source: playerResult.source,
-  };
+
+  throw new Error(youtubeError + ' Для этого ролика YouTube не предоставил публичную дорожку субтитров. Платный токен не требуется, но без доступной дорожки автоматическая расшифровка невозможна.');
 }
 
 function formatTimestamp(seconds: number): string {
