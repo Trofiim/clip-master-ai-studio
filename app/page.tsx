@@ -464,7 +464,7 @@ export default function Home() {
       {!jobsBusy && session && jobs.length===0&&<p className="muted">Пока нет сохранённых заданий.</p>}
       {!session&&<p className="muted">Войди, чтобы увидеть свою облачную библиотеку.</p>}
       {jobs.map(job=><article key={job.id} className="job-card">
-        <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{statusLabel[job.status] || job.status}</span></div>
+        <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{job.status === 'awaiting_source' && !job.source_storage_path && !job.source_drive_file_id ? 'Анализ завершён · получите исходное видео' : statusLabel[job.status] || job.status}</span></div>
         {job.source_type === 'user_upload' ? <p className="muted">Файл: {job.source_url.replace(/^upload:\/\//, '')}</p> : <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходный материал ↗</a>}
         <small>{new Date(job.created_at).toLocaleString()}</small>
         {job.error_message && <div className="status"><b>Ошибка:</b> {job.error_message}</div>}
