@@ -25,6 +25,7 @@ type Job = {
   created_at: string;
   source_storage_path?: string | null;
   source_drive_file_id?: string | null;
+  error_message?: string | null;
   clips?: Clip[];
 };
 
@@ -284,6 +285,21 @@ export default function Home() {
     } catch { setAuthMessage('Не удалось связаться с облачным импортёром.'); }
   }
 
+  async function saveClipEdit(job:Job,clip:Clip) {
+    if (!session || !clip.id) return;
+    const title = (document.getElementById('clip-title-' + clip.id) as HTMLInputElement | null)?.value || '';
+    const startSeconds = Number((document.getElementById('clip-start-' + clip.id) as HTMLInputElement | null)?.value);
+    const endSeconds = Number((document.getElementById('clip-end-' + clip.id) as HTMLInputElement | null)?.value);
+    setAuthMessage('Сохраняем изменения фрагмента…');
+    try {
+      const response = await fetch('/api/clips', { method:'PATCH', headers:{'Content-Type':'application/json',Authorization:'Bearer ' + session.access_token}, body:JSON.stringify({jobId:job.id,clipId:clip.id,title,startSeconds,endSeconds}) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Не удалось сохранить клип.');
+      setAuthMessage('Изменения фрагмента сохранены.');
+      await refreshJobs(session.access_token);
+    } catch (error:any) { setAuthMessage(error?.message || 'Ошибка сохранения фрагмента.'); }
+  }
+
   async function uploadToLibrary() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!uploadFile) { setStatus('Выберите видеофайл.'); return; }
@@ -421,9 +437,11 @@ export default function Home() {
         <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{statusLabel[job.status] || job.status}</span></div>
         {job.source_type === 'user_upload' ? <p className="muted">Файл: {job.source_url.replace(/^upload:\/\//, '')}</p> : <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходный материал ↗</a>}
         <small>{new Date(job.created_at).toLocaleString()}</small>
-        {job.status === 'awaiting_source' && job.source_type === 'youtube' && <div className="source-actions">
-          <p className="muted">Сервис получит исходное видео по этой YouTube-ссылке через Tunelio и передаст его прямо на облачный сервер. Память телефона не используется. Используйте видео, на обработку которого у вас есть права.</p>
-          <button className="render-button" onClick={() => void importYouTube(job)}>Получить видео из YouTube и создать клипы</button>
+        {job.error_message && <div className="status"><b>Ошибка:</b> {job.error_message}</div>}
+        {job.source_type === 'youtube' && job.source_storage_path && <p className="muted">Исходное видео сохранено в приватном облаке Supabase.</p>}
+        {(job.status === 'awaiting_source' || job.status === 'failed') && job.source_type === 'youtube' && !job.source_storage_path && <div className="source-actions">
+          <p className="muted">Импорт исходного видео можно запустить отдельно от AI-субтитров. Используйте только видео, на обработку которого у вас есть права.</p>
+          <button className="render-button" onClick={() => void importYouTube(job)}>Получить исходное видео в облако</button>
           <details><summary>Или указать прямую ссылку на свой MP4 / MOV / WebM</summary>
             <input className="url" type="url" placeholder="https://ваше-хранилище.example/video.mp4" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} />
             <button className="secondary-button" onClick={() => void importSource(job)}>Импортировать прямую ссылку</button>
@@ -431,7 +449,15 @@ export default function Home() {
         </div>}
         {job.source_type === 'user_upload' && <p className="muted">Исходник уже находится в приватном облаке. AI-транскрибация и подбор моментов для загруженных файлов ещё подключаются.</p>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
-        {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}><div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>{job.source_type !== 'user_upload' && <a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a>}</div>)}
+        {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}>
+          <div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>
+          {job.source_type !== 'user_upload' && <a href={job.source_url + (job.source_url.includes('?') ? '&' : '?') + 't=' + Math.floor(clip.start_seconds)} target="_blank" rel="noreferrer">Посмотреть момент ↗</a>}
+          {clip.id && ['awaiting_source','failed'].includes(job.status) && <details><summary>Редактировать таймкоды и название</summary>
+            <label>Название<input className="url" id={'clip-title-' + clip.id} defaultValue={clip.title}/></label>
+            <div className="settings"><label>Начало, сек.<input className="url" id={'clip-start-' + clip.id} type="number" min="0" step="0.1" defaultValue={clip.start_seconds}/></label><label>Конец, сек.<input className="url" id={'clip-end-' + clip.id} type="number" min="0.1" step="0.1" defaultValue={clip.end_seconds}/></label></div>
+            <button className="secondary-button" onClick={()=>void saveClipEdit(job,clip)}>Сохранить фрагмент</button>
+          </details>}
+        </div>)}
       </article>)}
     </section>
     <section className="features">
