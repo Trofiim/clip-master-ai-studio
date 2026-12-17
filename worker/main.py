@@ -276,13 +276,21 @@ def run_render(job_id):
  except Exception as exc:
   try:patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception:pass
+def run_render_guarded(job_id):
+ with _worker_lock:
+  if job_id in _worker_active:return
+  _worker_active.add(job_id)
+ try:run_render(job_id)
+ finally:
+  with _worker_lock:_worker_active.discard(job_id)
+
 @app.post("/render")
 def render(payload:RenderRequest,background_tasks:BackgroundTasks,x_worker_secret:str=Header(default="")):
  if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET:raise HTTPException(status_code=401,detail="Unauthorized")
  jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status")
  if not jobs:raise HTTPException(status_code=404,detail="Job not found")
  if jobs[0].get("status")!="processing":raise HTTPException(status_code=409,detail="Job is not queued")
- background_tasks.add_task(run_render,payload.job_id)
+ background_tasks.add_task(run_render_guarded,payload.job_id)
  return {"job_id":payload.job_id,"status":"accepted"}
 
 @app.post("/import")
