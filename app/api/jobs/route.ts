@@ -62,7 +62,7 @@ export async function GET(req: Request) {
   const { data: authData, error: authError } = await supabase.auth.getUser(token);
   if (authError || !authData.user) return NextResponse.json({ message: 'Сессия истекла. Войдите снова.' }, { status: 401 });
 
-  const selectQuery = 'id,user_id,source_url,source_video_id,source_type,status,source_storage_path,source_drive_file_id,requested_clip_count,target_duration_seconds,aspect_ratio,style,transcript_language,transcript_source,error_message,metadata,created_at,clips(id,clip_index,title,hook,reason,start_seconds,end_seconds,status)';
+  const selectQuery = 'id,user_id,source_url,source_video_id,source_type,status,source_storage_path,source_drive_file_id,requested_clip_count,target_duration_seconds,aspect_ratio,style,transcript_language,transcript_source,error_message,metadata,created_at,clips(id,clip_index,title,hook,reason,start_seconds,end_seconds,status,storage_path)';
   const { data: initialJobs, error: initialError } = await supabase
     .from('video_jobs')
     .select(selectQuery)
@@ -169,5 +169,21 @@ export async function GET(req: Request) {
     console.error('ClipMaster jobs refresh error:', error);
     return NextResponse.json({ message: 'Не удалось обновить историю заданий.' }, { status: 500 });
   }
-  return NextResponse.json({ jobs: data || [] });
+
+  const enrichedJobs = await Promise.all((data || []).map(async (job: any) => ({
+    ...job,
+    clips: await Promise.all((job.clips || []).map(async (clip: any) => {
+      if (!clip.storage_path || !String(clip.storage_path).startsWith(authData.user.id + '/')) return clip;
+      try {
+        const { data: signed } = await supabase.storage.from('clipmaster-media').createSignedUrl(
+          clip.storage_path, 3600,
+          { download: clip.title ? clip.title.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) + '.mp4' : true }
+        );
+        return { ...clip, download_url: signed?.signedUrl || null };
+      } catch {
+        return { ...clip, download_url: null };
+      }
+    })),
+  })));
+  return NextResponse.json({ jobs: enrichedJobs });
 }
