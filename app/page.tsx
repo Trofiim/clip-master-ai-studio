@@ -64,6 +64,8 @@ export default function Home() {
   const [clips,setClips] = useState<Clip[]>([]);
   const [jobs,setJobs] = useState<Job[]>([]);
   const [jobsBusy,setJobsBusy] = useState(false);
+  const [jobActionBusy,setJobActionBusy] = useState<string|null>(null);
+  const [jobActionMessage,setJobActionMessage] = useState<Record<string,string>>({});
   const [niches,setNiches] = useState<Niche[]>([
     {id:'podcasts',name:'Интервью и подкасты',enabled:true,language:'Любой',region:'Весь мир',minViews:'10000',freshness:'7',priority:'Высокий'},
     {id:'humor',name:'Юмор и развлечения',enabled:true,language:'Любой',region:'Весь мир',minViews:'20000',freshness:'3',priority:'Высокий'},
@@ -316,12 +318,29 @@ export default function Home() {
 
   async function startClipRender(job:Job) {
     if (!session) { setAuthMessage('Сначала войдите в аккаунт.'); return; }
-    if (!job.clips?.length) { setAuthMessage('Сначала выберите хотя бы один момент.'); return; }
-    if (!job.source_storage_path && !job.source_drive_file_id) {
-      await importYouTube(job);
+    if (!job.clips?.length) {
+      setJobActionMessage(current=>({...current,[job.id]:'Сначала выберите хотя бы один момент.'}));
       return;
     }
-    await renderJob(job);
+    if (jobActionBusy) return;
+    setJobActionBusy(job.id);
+    setJobActionMessage(current=>({...current,[job.id]:!job.source_storage_path && !job.source_drive_file_id ? 'Запрашиваем исходное видео и сохраняем его в облако…' : 'Отправляем клипы на монтаж…'}));
+    try {
+      const endpoint = !job.source_storage_path && !job.source_drive_file_id ? '/api/source/youtube' : '/api/render';
+      const response = await fetch(endpoint, {
+        method:'POST',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer ' + session.access_token},
+        body:JSON.stringify({jobId:job.id})
+      });
+      const data = await response.json().catch(()=>({}));
+      if (!response.ok) throw new Error(data.message || 'Не удалось запустить операцию.');
+      setJobActionMessage(current=>({...current,[job.id]:data.message || 'Запрос принят. Обновляем задание…'}));
+      await refreshJobs(session.access_token);
+    } catch (error:any) {
+      setJobActionMessage(current=>({...current,[job.id]:error?.message || 'Ошибка запуска операции.'}));
+    } finally {
+      setJobActionBusy(null);
+    }
   }
 
   async function addManualClip(job:Job) {
@@ -495,7 +514,7 @@ export default function Home() {
           <div className="settings"><label>Начало, сек.<input className="url" id={'manual-start-' + job.id} type="number" min="0" step="0.1" defaultValue="0"/></label><label>Конец, сек.<input className="url" id={'manual-end-' + job.id} type="number" min="0.1" step="0.1" defaultValue={String(job.target_duration_seconds || 30)}/></label></div>
           <button className="secondary-button" onClick={()=>void addManualClip(job)}>Добавить фрагмент</button>
         </details>}
-        {(job.clips||[]).length>0 && ['awaiting_source','failed'].includes(job.status) && <button className="render-button" onClick={()=>void startClipRender(job)}>{job.source_storage_path || job.source_drive_file_id ? 'Нарезать видео' : 'Нарезать видео · сначала получить исходник'}</button>}
+        {(job.clips||[]).length>0 && ['awaiting_source','failed'].includes(job.status) && <><button className="render-button" disabled={jobActionBusy===job.id} onClick={()=>void startClipRender(job)}>{jobActionBusy===job.id ? 'Подождите…' : job.source_storage_path || job.source_drive_file_id ? 'Нарезать видео' : 'Нарезать видео · сначала получить исходник'}</button>{jobActionMessage[job.id]&&<div className="status">{jobActionMessage[job.id]}</div>}</>}
         {job.status === 'ready' && <p className="muted">MP4 готовы и сохранены в приватном облаке.</p>}
         {(job.clips||[]).map(clip=><div className="saved-clip" key={clip.id || clip.clip_index}>
           <div><b>{clip.clip_index}. {clip.title}</b><span>{time(clip.start_seconds)} – {time(clip.end_seconds)}</span></div>
