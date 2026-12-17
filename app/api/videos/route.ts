@@ -55,10 +55,12 @@ export async function POST(request:Request) {
     const searches=await Promise.all(queries.map(async trend=>{
       const niche=niches.find(n=>n.name===trend.niche);
       const fallbackDays=Math.max(1,...niches.map(n=>Number(n.freshness)||7));
-      const days=Math.max(1,Math.min(30,Number(niche?.freshness)||fallbackDays));
+      const selectedDays=Math.max(1,Math.min(30,Number(niche?.freshness)||fallbackDays));
+      // Broaden discovery to the full 30-day window so long-form candidates are not missed.
+      const days=Math.max(selectedDays,30);
       const publishedAfter=new Date(Date.now()-days*86400000).toISOString();
       const params=new URLSearchParams({
-        part:'snippet', type:'video', q:String(trend.title), maxResults:'50',
+        part:'snippet', type:'video', videoDuration:'any', q:String(trend.title), maxResults:'50',
         order:'date', publishedAfter, key,
       });
       const region=String(trend.region||'');
@@ -73,7 +75,7 @@ export async function POST(request:Request) {
 
     const searchCandidates=searches.reduce((sum,s)=>sum+s.items.length,0);
     const ids=[...new Set(searches.flatMap(s=>s.items.map((item:any)=>item?.id?.videoId).filter(Boolean)))].slice(0,50);
-    const searchWindowDays=Math.max(1,...niches.map(n=>Math.min(30,Number(n.freshness)||7)));
+    const searchWindowDays=30;
     let diagnostics={trendsQueried:searches.length,searchCandidates,uniqueCandidates:ids.length,detailsFetched:0,longVideos:0,shortsFilteredOut:0,weakFilteredOut:0,duplicatesRemoved:0,searchWindowDays,minDurationSeconds:181};
     if(!ids.length) return NextResponse.json({videos:[],source:'YouTube Data API',checkedAt:new Date().toISOString(),message:'YouTube не вернул кандидатов за выбранный период. Попробуй увеличить свежесть до 14 или 30 дней либо изменить тему.',diagnostics});
 
@@ -129,7 +131,7 @@ export async function POST(request:Request) {
 
     return NextResponse.json({
       videos,diagnostics,source:'YouTube Data API',checkedAt:new Date().toISOString(),
-      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Поиск запрашивает до 50 результатов на тему за выбранный период (до 30 дней); YouTube предварительно ограничивается видео от 4 минут, затем ролики короче 3:01 отсекаются, слабые сигналы фильтруются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
+      note:'Рейтинг учитывает средний темп просмотров, вовлечённость и свежесть. Поиск запрашивает до 50 результатов на тему за расширенное окно до 30 дней без предварительного ограничения длительности; затем ролики короче 3:01 отсекаются, слабые сигналы фильтруются. Скорость — среднее с момента публикации, а не измеренный рост: для динамики нужны повторные снимки статистики.',
     },{headers:{'Cache-Control':'no-store'}});
   } catch(error:any) {
     console.error('ClipMaster YouTube discovery error:',error);
