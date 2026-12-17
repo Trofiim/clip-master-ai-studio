@@ -311,7 +311,7 @@ def import_youtube(payload:YoutubeRequest,x_worker_secret:str=Header(default="")
  if len(payload.job_id)>64 or len(payload.youtube_url)>2048: raise HTTPException(status_code=400,detail="Invalid request")
  parsed=urlparse(payload.youtube_url)
  host=(parsed.hostname or "").lower()
- if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtu.be" or host.endswith(".youtu.be")):
+ if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
   raise HTTPException(status_code=400,detail="A valid YouTube URL is required")
  jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status,metadata")
  if not jobs: raise HTTPException(status_code=404,detail="Job not found")
