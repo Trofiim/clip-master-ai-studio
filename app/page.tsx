@@ -300,6 +300,31 @@ export default function Home() {
     } catch (error:any) { setAuthMessage(error?.message || 'Ошибка сохранения фрагмента.'); }
   }
 
+  async function renderJob(job:Job) {
+    if (!session) return;
+    try {
+      const response = await fetch('/api/render',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer ' + session.access_token},body:JSON.stringify({jobId:job.id})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Не удалось запустить монтаж.');
+      setAuthMessage(data.message || 'Монтаж запущен.');
+      await refreshJobs(session.access_token);
+    } catch (error:any) { setAuthMessage(error?.message || 'Ошибка запуска монтажа.'); }
+  }
+
+  async function addManualClip(job:Job) {
+    if (!session) return;
+    const title = (document.getElementById('manual-title-' + job.id) as HTMLInputElement | null)?.value || 'Мой фрагмент';
+    const startSeconds = Number((document.getElementById('manual-start-' + job.id) as HTMLInputElement | null)?.value);
+    const endSeconds = Number((document.getElementById('manual-end-' + job.id) as HTMLInputElement | null)?.value);
+    try {
+      const response = await fetch('/api/clips',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer ' + session.access_token},body:JSON.stringify({jobId:job.id,title,startSeconds,endSeconds})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Не удалось добавить фрагмент.');
+      setAuthMessage('Фрагмент добавлен.');
+      await refreshJobs(session.access_token);
+    } catch (error:any) { setAuthMessage(error?.message || 'Ошибка добавления фрагмента.'); }
+  }
+
   async function uploadToLibrary() {
     if (!session) { setStatus('Сначала войдите в ClipMaster.'); return; }
     if (!uploadFile) { setStatus('Выберите видеофайл.'); return; }
