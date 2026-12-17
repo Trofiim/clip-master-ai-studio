@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: 'В задании не найдена ссылка YouTube.' }, { status: 400 });
     }
     const host = (source.hostname || '').toLowerCase();
-    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be'].includes(host)) {
+    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com', 'youtu.be', 'www.youtu.be'].includes(host)) {
       return NextResponse.json({ message: 'В задании должна быть обычная ссылка YouTube.' }, { status: 400 });
     }
 
