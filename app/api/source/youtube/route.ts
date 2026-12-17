@@ -26,13 +26,21 @@ export async function POST(req: Request) {
     if (!/^[0-9a-f-]{36}$/i.test(jobId)) return NextResponse.json({ message: 'Некорректный ID задания.' }, { status: 400 });
 
     const { data: job, error } = await sb.from('video_jobs')
-      .select('id,status,source_url')
+      .select('id,status,source_url,source_storage_path')
       .eq('id', jobId)
       .eq('user_id', auth.user.id)
       .single();
     if (error || !job) return NextResponse.json({ message: 'Задание не найдено.' }, { status: 404 });
     if (!['awaiting_source', 'failed'].includes(job.status)) {
       return NextResponse.json({ message: 'Задание уже обрабатывается или завершено.' }, { status: 409 });
+    }
+
+    if (job.source_storage_path && job.source_storage_path.startsWith(auth.user.id + '/')) {
+      return NextResponse.json({
+        message: 'Исходное видео уже сохранено в облаке. Добавьте или проверьте фрагменты в редакторе и нажмите «Запустить монтаж».',
+        jobId,
+        status: 'awaiting_source'
+      }, { status: 200 });
     }
 
     let source: URL;
@@ -61,7 +69,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ message }, { status: response.status });
       }
       return NextResponse.json({
-        message: 'Tunelio получил запрос. Видео будет загружено прямо на облачный сервер, затем начнётся нарезка.',
+        message: 'Запрос принят. Видео будет сохранено в облачную библиотеку. После загрузки проверьте фрагменты и отдельно запустите монтаж.',
         jobId,
         status: 'processing'
       }, { status: 202 });
