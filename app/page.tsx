@@ -21,6 +21,7 @@ type Job = {
   source_type?: string;
   status: string;
   requested_clip_count: number;
+  target_duration_seconds?: number;
   aspect_ratio: string;
   created_at: string;
   source_storage_path?: string | null;
