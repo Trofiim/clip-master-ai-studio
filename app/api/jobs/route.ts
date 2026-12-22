@@ -208,7 +208,7 @@ export async function GET(req: Request) {
     const workerSecret = process.env.RENDER_WORKER_SECRET;
     if (workerUrl && workerSecret) {
       try {
-        const importResponse = await fetch(workerUrl.replace(/\\/$/, '') + '/youtube', {
+        const importResponse = await fetch(workerUrl.replace(/\/+$/, '') + '/youtube', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Worker-Secret': workerSecret },
           body: JSON.stringify({ job_id: job.id, youtube_url: job.source_url }),
