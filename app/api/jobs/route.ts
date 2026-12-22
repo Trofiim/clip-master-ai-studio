@@ -107,9 +107,21 @@ export async function GET(req: Request) {
     try {
       clips = parseClipResponse(String(generation.text), Number(job.requested_clip_count) || 5);
     } catch (error: any) {
+      const rawText = String(generation.text || '');
+      const diagnostic = {
+        ...(job.metadata || {}),
+        aiModel: generation.model || null,
+        aiWorker: generation.worker_name || null,
+        aiResponseLength: rawText.length,
+        // Keep only a short private diagnostic excerpt to identify non-JSON model replies.
+        aiResponsePreview: rawText.slice(0, 600),
+        aiParseError: String(error?.message || 'Не удалось разобрать результат AI Horde.').slice(0, 240),
+        aiParseFailedAt: new Date().toISOString(),
+      };
       await supabase.from('video_jobs').update({
         status: 'failed',
         error_message: error?.message || 'Не удалось разобрать результат AI Horde.',
+        metadata: diagnostic,
       }).eq('id', job.id);
       return;
     }
