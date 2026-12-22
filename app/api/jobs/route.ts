@@ -201,6 +201,26 @@ export async function GET(req: Request) {
         clipCount: clips.length,
       },
     }).eq('id', job.id);
+
+    // Start the cloud YouTube import as soon as AI has saved the clip timecodes.
+    // If worker configuration/network is unavailable, the existing manual button remains available.
+    const workerUrl = process.env.RENDER_WORKER_URL;
+    const workerSecret = process.env.RENDER_WORKER_SECRET;
+    if (workerUrl && workerSecret) {
+      try {
+        const importResponse = await fetch(workerUrl.replace(/\\/$/, '') + '/youtube', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Worker-Secret': workerSecret },
+          body: JSON.stringify({ job_id: job.id, youtube_url: job.source_url }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!importResponse.ok) {
+          console.error('ClipMaster automatic YouTube import rejected:', importResponse.status);
+        }
+      } catch (importError) {
+        console.error('ClipMaster automatic YouTube import failed:', importError);
+      }
+    }
   }));
 
   const { data, error } = await supabase
