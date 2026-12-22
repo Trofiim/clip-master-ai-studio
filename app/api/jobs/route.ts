@@ -6,11 +6,44 @@ export const maxDuration = 30;
 
 function parseClipResponse(raw: string, count: number) {
   const cleaned = raw.replace(/\x60{3}(?:json)?/gi, '').replace(/\x60{3}/g, '').trim();
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('AI Horde вернул ответ без JSON.');
-  const parsed = JSON.parse(cleaned.slice(start, end + 1));
-  if (!Array.isArray(parsed?.clips)) throw new Error('В ответе AI Horde нет списка клипов.');
+  let parsed: any = null;
+
+  // AI Horde workers sometimes add commentary before or after the JSON.
+  // Scan balanced objects and accept the first valid object containing clips.
+  for (let start = cleaned.indexOf('{'); start >= 0; start = cleaned.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            const candidate = JSON.parse(cleaned.slice(start, i + 1));
+            if (Array.isArray(candidate?.clips)) {
+              parsed = candidate;
+              break;
+            }
+          } catch { /* continue scanning for the next complete JSON object */ }
+          break;
+        }
+      }
+    }
+    if (parsed) break;
+  }
+
+  if (!parsed) {
+    throw new Error('AI Horde не вернул корректный JSON со списком клипов. Ответ сохранён для диагностики.');
+  }
 
   return parsed.clips.slice(0, count).map((clip: any) => ({
     start_seconds: Math.max(0, Number(clip?.start_seconds) || 0),
