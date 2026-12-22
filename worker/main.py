@@ -153,8 +153,13 @@ def run_youtube_import(job_id,youtube_url):
     source=Path(tmp)/"source-video.mp4"
     fetch_authorized_video(download_url,str(source))
     storage_path=upload_source_in_parts(source,user_id,job_id)
-  # Whether newly downloaded or recovered from storage, importing the source is complete.
-  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
+  # Import and render are one automatic pipeline. Clear the durable import marker
+  # before rendering so the recovery loop cannot start a second import/render.
+  metadata=job.get("metadata") or {}
+  if not isinstance(metadata,dict): metadata={}
+  metadata.pop("_worker_youtube_url",None)
+  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
+  run_render(job_id)
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception: pass
