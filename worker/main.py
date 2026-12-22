@@ -104,11 +104,38 @@ def safe_public_url(raw):
   return parsed
  except Exception:
   raise RuntimeError("Разрешены только публичные HTTPS-ссылки на прямой видеофайл.")
+def request_with_retry(method,url,**kwargs):
+ # Tunelio occasionally returns 503 while preparing or serving a video.
+ # Retry transient HTTP/network failures with bounded exponential backoff.
+ last_error=None
+ for attempt in range(4):
+  response=None
+  try:
+   response=requests.request(method,url,**kwargs)
+   if response.status_code not in (429,500,502,503,504):
+    return response
+   if attempt==3:
+    response.raise_for_status()
+    return response
+   retry_after=response.headers.get("Retry-After")
+   try: delay=min(max(float(retry_after),1),20) if retry_after else min(2*(2**attempt),12)
+   except Exception: delay=min(2*(2**attempt),12)
+   response.close()
+   __import__("time").sleep(delay)
+  except requests.RequestException as exc:
+   last_error=exc
+   if response is not None:
+    try: response.close()
+    except Exception: pass
+   if attempt==3: raise
+   __import__("time").sleep(min(2*(2**attempt),12))
+ if last_error: raise last_error
+ raise RuntimeError("Tunelio временно недоступен после повторных попыток.")
 def fetch_authorized_video(raw,dest):
  current=raw
  for redirect in range(4):
   parsed=safe_public_url(current)
-  with requests.get(current,stream=True,timeout=(15,60),allow_redirects=False,headers={"User-Agent":"ClipMasterCloudImporter/1.0"}) as response:
+  with request_with_retry("GET",current,stream=True,timeout=(15,60),allow_redirects=False,headers={"User-Agent":"ClipMasterCloudImporter/1.0"}) as response:
    if response.is_redirect:
     location=response.headers.get("Location")
     if not location or redirect==3: raise RuntimeError("Слишком много перенаправлений источника.")
@@ -141,7 +168,7 @@ def run_youtube_import(job_id,youtube_url):
   # Reuse an already-uploaded source after restart; do not spend Tunelio credits again.
   if not storage_path:
    if not TUNELIO_API_KEY: raise RuntimeError("На Render не задан TUNELIO_API_KEY.")
-   response=requests.get("https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
+   response=request_with_retry("GET","https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
    response.raise_for_status()
    payload=response.json()
    if payload.get("status")!="ok" or not payload.get("url"): raise RuntimeError("Tunelio не смог подготовить видео: "+str(payload.get("status") or "неизвестная ошибка"))
