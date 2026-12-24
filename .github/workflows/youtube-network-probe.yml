@@ -336,27 +336,30 @@ jobs:
           git commit -m "Add temporary clip selection payload"
           git push origin HEAD:feature/niche-trend-control
 
-      - name: Test direct Invidious HLS segment download
+      - name: Test direct VK range segment download
         continue-on-error: true
         shell: bash
         run: |
-          ffmpeg -version | head -n 2
-          HLS_URL=$(python -c 'import json; print(json.load(open("tmp/clipmaster-clip-selection.json"))["hls_url"])')
-          echo "Testing 10 seconds from the start of Invidious HLS"
-          timeout 120s ffmpeg -y -hide_banner -loglevel warning -protocol_whitelist "file,http,https,tcp,tls,crypto" \
+          echo "Resolving 480p direct VK stream URL"
+          VK_URL=$(yt-dlp --no-warnings --no-playlist -f url480 --get-url "https://vk.com/video-244340293_456239017")
+          if [ -z "$VK_URL" ]; then
+            echo "VK direct URL was not returned"
+            exit 0
+          fi
+          echo "Testing a 10-second range at 00:52:04"
+          timeout 120s ffmpeg -y -hide_banner -loglevel warning -ss 00:52:04 \
             -user_agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" \
-            -referer "https://www.youtube.com/" -ss 00:00:00 -i "$HLS_URL" -t 10 \
-            -c copy -movflags +faststart /tmp/invidious-sample.mp4
-          if [ -f /tmp/invidious-sample.mp4 ]; then
-            ls -lh /tmp/invidious-sample.mp4
-            ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 /tmp/invidious-sample.mp4
+            -referer "https://vk.com/" -i "$VK_URL" -t 10 -c copy -movflags +faststart /tmp/vk-range-sample.mp4
+          if [ -f /tmp/vk-range-sample.mp4 ]; then
+            ls -lh /tmp/vk-range-sample.mp4
+            ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 /tmp/vk-range-sample.mp4
           fi
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: invidious-hls-sample
-          path: /tmp/invidious-sample.mp4
+          name: vk-range-sample
+          path: /tmp/vk-range-sample.mp4
           if-no-files-found: ignore
           retention-days: 1
 
