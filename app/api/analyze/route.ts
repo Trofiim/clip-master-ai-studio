@@ -501,7 +501,7 @@ async function fetchPipedTranscript(videoId: string): Promise<TranscriptResult> 
     }));
     const success = results.find((result): result is TranscriptResult => 'segments' in result);
     if (success) return success;
-    for (const result of results) if (result && 'error' in result) errors.push(result.error);
+    for (const result of results) if (result && typeof result.error === 'string') errors.push(result.error);
   }
   throw new Error('Piped не смог получить субтитры: ' + errors.join(' | ').slice(0, 900));
 }
