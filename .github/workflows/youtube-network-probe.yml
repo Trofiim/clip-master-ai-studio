@@ -53,6 +53,14 @@ jobs:
           done
           exit 0
 
+      - name: Test matching public VK mirror
+        shell: bash
+        run: |
+          set +e
+          yt-dlp --verbose --no-warnings --no-playlist --get-title --get-duration \
+            "https://vk.com/video-244340293_456239017"
+          echo "VK mirror probe exit=$?"
+
       - name: Probe public Piped and Invidious mirrors
         shell: bash
         run: |
