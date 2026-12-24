@@ -279,18 +279,8 @@ def run_youtube_import(job_id,youtube_url):
     try:
      download_youtube_video(youtube_url,source)
     except Exception as yt_error:
-     if not TUNELIO_API_KEY:
-      raise RuntimeError("yt-dlp не смог получить видео с YouTube: "+str(yt_error)[:350])
-     response=request_with_retry("GET","https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
-     response.raise_for_status()
-     payload=response.json()
-     if payload.get("status")!="ok" or not payload.get("url"):
-      raise RuntimeError("Не сработали yt-dlp и резервный импорт Tunelio: "+str(payload.get("status") or yt_error)[:350])
-     download_url=str(payload["url"])
-     parsed=safe_public_url(download_url)
-     if parsed.hostname not in ("tunelio.dev","www.tunelio.dev") and not parsed.hostname.endswith(".tunelio.dev"):
-      raise RuntimeError("Tunelio вернул ссылку на неожиданный домен.")
-     fetch_authorized_video(download_url,str(source))
+     print("YouTube yt-dlp import failed: "+str(yt_error)[:1800],flush=True)
+     raise RuntimeError("yt-dlp не смог получить видео с YouTube: "+str(yt_error)[:1400])
     storage_path=upload_source_in_parts(source,user_id,job_id)
   # Import and render are one automatic pipeline. Clear the durable import marker
   # before rendering so the recovery loop cannot start a second import/render.
