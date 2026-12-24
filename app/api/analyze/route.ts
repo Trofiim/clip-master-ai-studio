@@ -452,6 +452,133 @@ function formatTimestamp(seconds: number): string {
     : `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+type SelectedClip = {
+  start_seconds: number;
+  end_seconds: number;
+  title: string;
+  hook: string;
+  reason: string;
+  score: number;
+};
+
+function scoreCaptionSegment(rawText: string): number {
+  const text = rawText.toLowerCase().replace(/ё/g, 'е');
+  let score = 0;
+  const strongTerms = [
+    'почему', 'секрет', 'ошибка', 'проблем', 'опасно', 'важно', 'никогда',
+    'всегда', 'неожидан', 'оказалось', 'впервые', 'рекорд', 'побед', 'проигр',
+    'травм', 'заработ', 'миллион', 'деньг', 'цена', 'сильнейш', 'лучший',
+    'хуже', 'доказ', 'правда', 'реально', 'шок', 'страш', 'невозможно',
+    'представьте', 'главное', 'суть', 'вывод', 'результат', 'потому что',
+    'в итоге', 'но при этом', 'однако'
+  ];
+  for (const term of strongTerms) if (text.includes(term)) score += 1.7;
+  if (/[!?]/.test(rawText)) score += 0.65;
+  if (/\b\d{2,}(?:[.,]\d+)?\s*(%|процент|тысяч|миллион|млн|тыс)?/i.test(rawText)) score += 0.8;
+  const words = rawText.match(/[а-яёa-z0-9]{3,}/gi) || [];
+  score += Math.min(words.length, 14) * 0.075;
+  if (/[.!?…][”"')\]]?$/.test(rawText.trim())) score += 0.35;
+  if (/\b(всем привет|добрый день|сегодня мы|подписывайтесь|ставьте лайк|поставьте лайк|реклама|спонсор)\b/i.test(text)) score -= 2.4;
+  return score;
+}
+
+function selectClipsFromTranscript(
+  input: TranscriptSegment[],
+  count: number,
+  preferredDuration: number
+): SelectedClip[] {
+  const segments = input
+    .map((segment) => ({
+      text: String(segment.text || '').replace(/\s+/g, ' ').trim(),
+      start: Math.max(0, Number(segment.start_seconds) || 0),
+      duration: Math.max(0.25, Number(segment.duration_seconds) || 0.8),
+    }))
+    .filter((segment) => segment.text.length > 0)
+    .sort((a, b) => a.start - b.start);
+
+  if (segments.length < 5) return [];
+
+  const target = Math.max(20, Math.min(120, preferredDuration));
+  const lengths = Array.from(new Set([30, 45, 60, 75, 90, 105, 120, target])).sort((a, b) => a - b);
+  const stride = Math.max(1, Math.floor(segments.length / 1800));
+  const candidates: SelectedClip[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < segments.length; i += stride) {
+    const start = segments[i].start;
+    for (const desiredLength of lengths) {
+      let j = i;
+      while (j < segments.length && segments[j].start < start + desiredLength) j++;
+      if (j <= i + 2) continue;
+      const last = segments[j - 1];
+      const end = last.start + last.duration;
+      const actualLength = end - start;
+      if (actualLength < 20 || actualLength > 123) continue;
+
+      const key = Math.round(start) + ':' + Math.round(end);
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      let totalScore = 0;
+      let openingScore = 0;
+      let wordCount = 0;
+      let strongestText = '';
+      let strongestScore = -1;
+      for (let k = i; k < j; k++) {
+        const segmentScore = scoreCaptionSegment(segments[k].text);
+        totalScore += segmentScore;
+        if (segments[k].start - start <= 8) openingScore += segmentScore;
+        wordCount += (segments[k].text.match(/[а-яёa-z0-9]{2,}/gi) || []).length;
+        if (segmentScore > strongestScore) {
+          strongestScore = segmentScore;
+          strongestText = segments[k].text;
+        }
+      }
+
+      const density = Math.min(3, (wordCount / Math.max(1, actualLength / 30)) * 0.08);
+      const endingBonus = /[.!?…][”"')\]]?$/.test(last.text.trim()) ? 0.7 : 0;
+      const durationPenalty = Math.abs(actualLength - target) / 120 * 0.12;
+      const score = totalScore / Math.sqrt(Math.max(1, actualLength / 30))
+        + openingScore * 0.32 + density + endingBonus - durationPenalty;
+      const opening = segments.slice(i, Math.min(j, i + 5)).map((item) => item.text).join(' ').slice(0, 220);
+      const titleSource = strongestText || opening;
+      const title = titleSource.replace(/[.!?…]+$/g, '').slice(0, 88).trim() || 'Сильный момент';
+      const reason = 'Выразительный фрагмент по содержанию, с заметной зацепкой в начале и естественным завершением.';
+      candidates.push({
+        start_seconds: Number(start.toFixed(2)),
+        end_seconds: Number(end.toFixed(2)),
+        title,
+        hook: opening || title,
+        reason,
+        score,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const selected: SelectedClip[] = [];
+  for (const candidate of candidates) {
+    if (selected.length >= count) break;
+    const separated = selected.every((item) =>
+      candidate.end_seconds + 8 <= item.start_seconds ||
+      candidate.start_seconds >= item.end_seconds + 8
+    );
+    if (separated) selected.push(candidate);
+  }
+  if (selected.length < count) {
+    for (const candidate of candidates) {
+      if (selected.length >= count) break;
+      if (!selected.some((item) =>
+        item.start_seconds === candidate.start_seconds &&
+        item.end_seconds === candidate.end_seconds
+      )) selected.push(candidate);
+    }
+  }
+  return selected
+    .sort((a, b) => a.start_seconds - b.start_seconds)
+    .map(({ score: _score, ...clip }) => clip);
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -513,98 +640,80 @@ export async function POST(req: Request) {
       return NextResponse.json({ message, jobId: job.id }, { status: 422 });
     }
 
-    const timestampedTranscript = transcript.segments
-      .map((segment) => '[' + formatTimestamp(segment.start_seconds) + '] ' + segment.text)
-      .join('\n')
-      .slice(0, 12000);
-
-    const prompt = [
-      'Ты редактор коротких видео. Проанализируй транскрипт с реальными временными отметками YouTube и выбери ' + count + ' наиболее сильных фрагментов для клипов целевой длительностью около ' + duration + ' секунд. Стиль: ' + style + '. Формат: ' + ratio + '.',
-      'Правила: используй временные отметки в квадратных скобках как основу таймкодов; не выдумывай начало позже или раньше исходного видео; выбирай непрерывные интервалы с завершённой мыслью, сильным началом и концом; избегай обрыва фразы; не дублируй одни и те же моменты. Если точная длительность невозможна без обрыва мысли, выбери ближайший естественный интервал.',
-      'Верни РОВНО один JSON-объект без Markdown, вступления, комментариев и текста до или после него. Формат строго такой: {"clips":[{"start_seconds":120,"end_seconds":150,"title":"Короткий заголовок","hook":"Зацепка","reason":"Почему момент интересен"}]}. Все значения start_seconds и end_seconds — числа, не строки. Нужно ровно ' + count + ' объектов, если в транскрипте хватает подходящих моментов. Не пиши рассуждения. Таймкоды — секунды от начала видео; каждый интервал должен подтверждаться фразами транскрипта.',
-      'Транскрипт:',
-      timestampedTranscript
-    ].join('\n');
-
-    const hordeKey = process.env.AI_HORDE_API_KEY || '0000000000';
-    let hordeResponse: Response;
-    try {
-      hordeResponse = await fetchWithTimeout('https://aihorde.net/api/v2/generate/text/async', {
-        method: 'POST',
-        headers: {
-          'apikey': hordeKey,
-          'Client-Agent': 'ClipMasterAI:1.0:github.com/Trofiim/clip-master-ai-studio',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          prompt,
-          params: {
-            max_length: 2400,
-            max_context_length: 8192,
-            temperature: 0.1,
-            rep_pen: 1.05,
-          },
-          context_fit: 'ignore',
-          allow_downgrade: true,
-        }),
-      }, 15000);
-    } catch {
-      const message = 'Бесплатная очередь AI Horde сейчас не ответила. Повторите попытку немного позже.';
+    const selectedClips = selectClipsFromTranscript(transcript.segments, count, duration);
+    if (!selectedClips.length) {
+      const message = 'Не удалось автоматически выделить подходящие фрагменты из субтитров. Попробуйте другое видео.';
       await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
-      return NextResponse.json({ message, jobId: job.id }, { status: 503 });
-    }
-
-    let hordePayload: any = null;
-    try { hordePayload = await hordeResponse.json(); } catch { /* handled below */ }
-    if (!hordeResponse.ok || typeof hordePayload?.id !== 'string') {
-      const detail = String(hordePayload?.message || hordePayload?.error || '').slice(0, 220);
-      const message = hordeResponse.status === 429
-        ? 'Бесплатная очередь AI Horde перегружена. Подождите и повторите попытку.'
-        : hordeResponse.status === 403
-          ? 'AI Horde не принял запрос в бесплатный лимит. Уменьшите число клипов или попробуйте позже.'
-          : 'AI Horde не принял задачу.' + (detail ? ' ' + detail : '');
-      await supabase.from('video_jobs').update({ status: 'failed', error_message: message }).eq('id', job.id);
-      return NextResponse.json({ message, jobId: job.id }, { status: 503 });
+      return NextResponse.json({ message, jobId: job.id }, { status: 422 });
     }
 
     const metadata = {
       timecodesFromCaptions: true,
       transcriptSegments: transcript.segments.length,
       transcriptLength: transcript.text.length,
-      // Keep timestamped caption segments in job metadata so the cloud renderer
-      // can burn subtitles into each selected clip without a second transcript API.
       captionSegments: transcript.segments.slice(0, 5000).map((segment) => ({
         text: String(segment.text || '').slice(0, 500),
         start_seconds: Math.max(0, Number(segment.start_seconds) || 0),
         duration_seconds: Math.max(0, Number(segment.duration_seconds) || 0),
       })),
-      sourceStatus: 'awaiting_authorized_media',
-      aiProvider: 'AI Horde',
-      aiHordeRequestId: hordePayload.id,
-      aiQueueMessage: String(hordePayload.message || ''),
+      sourceStatus: 'queued_for_youtube_import',
+      selectionMethod: 'local-editorial-scoring-v1',
+      analysisCompletedAt: new Date().toISOString(),
+      clipCount: selectedClips.length,
+      _worker_youtube_url: url,
+      _worker_attempts: 0,
     };
 
+    const { error: clipSaveError } = await supabase.from('clips').insert(
+      selectedClips.map((clip, index) => ({
+        job_id: job.id,
+        user_id: user.id,
+        clip_index: index + 1,
+        title: clip.title,
+        hook: clip.hook,
+        reason: clip.reason,
+        start_seconds: clip.start_seconds,
+        end_seconds: clip.end_seconds,
+        aspect_ratio: ratio,
+        status: 'planned',
+      }))
+    );
+
+    if (clipSaveError) {
+      console.error('ClipMaster clip save error:', clipSaveError);
+      await supabase.from('video_jobs').update({
+        status: 'failed',
+        error_message: 'Не удалось сохранить выбранные фрагменты в облаке.',
+      }).eq('id', job.id);
+      return NextResponse.json({ message: 'Не удалось сохранить выбранные фрагменты.', jobId: job.id }, { status: 500 });
+    }
+
+    // The database trigger wakes the Render worker. Its durable recovery loop
+    // picks up this processing job even if the user closes the browser.
     const { error: updateError } = await supabase.from('video_jobs').update({
-      status: 'analyzing',
+      status: 'processing',
       transcript_language: transcript.language,
       transcript_source: transcript.source,
       metadata,
+      error_message: null,
     }).eq('id', job.id);
 
     if (updateError) {
       console.error('ClipMaster job queue update error:', updateError);
-      return NextResponse.json({ message: 'AI принял задачу, но не удалось сохранить её состояние в облаке.', jobId: job.id }, { status: 500 });
+      return NextResponse.json({ message: 'Фрагменты сохранены, но не удалось запустить облачный импорт.', jobId: job.id }, { status: 500 });
     }
 
     return NextResponse.json({
-      message: 'Субтитры получены через ' + transcript.source + '. Задание отправлено в бесплатную очередь AI Horde; результат появится в разделе «Мои задания».',
+      message: 'Субтитры получены через ' + transcript.source + '. Фрагменты выбраны локальным алгоритмом без AI Horde и отправлены на облачную обработку.',
       jobId: job.id,
       videoId: id,
-      status: 'analyzing',
-      analysisPending: true,
+      status: 'processing',
+      analysisPending: false,
       transcriptSegments: transcript.segments.length,
       subtitleLanguage: transcript.language,
       subtitleSource: transcript.source,
+      clipCount: selectedClips.length,
+      clips: selectedClips,
     }, { status: 202 });
   } catch (error) {
     console.error('ClipMaster analyze error:', error);
