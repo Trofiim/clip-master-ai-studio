@@ -349,7 +349,7 @@ def run_render(job_id):
       seconds,centis=divmod(centis,100)
       return f"{hours}:{minutes:02d}:{seconds:02d}.{centis:02d}"
      def ass_escape(value):
-      return str(value).replace("\\","\\\\").replace("{","\\{").replace("}","\\}").replace("\n"," ")
+      return str(value).replace("\\","\\\\").replace("{","\\{").replace("}","\\}").replace("\n","\\N")
      accent_terms=("Audi TT","Volkswagen","Porsche","Chery","Changan","Exeed","Zeekr","Geely","Skoda","Golf","Jetta","Octavia","Made in Japan","Made in Germany","Made in China","ESP")
      def accent_caption(value):
       escaped=ass_escape(value)
@@ -361,7 +361,7 @@ def run_render(job_id):
         break
       if match:
        return escaped[:match.start()]+"{\\c&H0057C8FF&\\b1}"+escaped[match.start():match.end()]+"{\\rDefault}"+escaped[match.end():]
-      words=list(re.finditer(r"(?<![\\w])[^\\W\\d_]{5,}(?![\\w])",escaped,re.UNICODE))
+      words=list(re.finditer(r"(?<![\w])[^\W\d_]{5,}(?![\w])",escaped,re.UNICODE))
       if words:
        found=words[0]
        return escaped[:found.start()]+"{\\c&H0057C8FF&\\b1}"+escaped[found.start():found.end()]+"{\\rDefault}"+escaped[found.end():]
@@ -381,7 +381,7 @@ def run_render(job_id):
       if len(lines)>2:
        midpoint=(len(words)+1)//2
        lines=[" ".join(words[:midpoint])," ".join(words[midpoint:])]
-      return "\\N".join(lines[:2])
+      return "\n".join(lines[:2])
      with open(subtitle_file,"w",encoding="utf-8") as subs:
       subs.write("[Script Info]\\nScriptType: v4.00+\\nPlayResX: 720\\nPlayResY: 1280\\nWrapStyle: 2\\nScaledBorderAndShadow: yes\\n\\n")
       subs.write("[V4+ Styles]\\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\\n")
