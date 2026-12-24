@@ -220,6 +220,19 @@ def wait_for_pot_provider(timeout_seconds=90):
    __import__("time").sleep(2)
  raise RuntimeError("BgUtils PO-token provider не запустился за 90 секунд.")
 
+def run_bounded_command(command,timeout):
+ process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+ try:
+  stdout,stderr=process.communicate(timeout=timeout)
+ except subprocess.TimeoutExpired:
+  try: os.killpg(process.pid,signal.SIGKILL)
+  except Exception:
+   try: process.kill()
+   except Exception: pass
+  stdout,stderr=process.communicate()
+  raise subprocess.TimeoutExpired(command,timeout,output=stdout,stderr=stderr)
+ return subprocess.CompletedProcess(command,process.returncode,stdout,stderr)
+
 def download_youtube_video(youtube_url,destination):
  parsed=urlparse(youtube_url)
  host=(parsed.hostname or "").lower()
@@ -425,7 +438,7 @@ def download_alternate_video(alternate_url,destination):
   ]
   print(f"Starting alternate-source import at {label}: {host}",flush=True)
   try:
-   result=subprocess.run(command,capture_output=True,text=True,timeout=900,check=False)
+   result=run_bounded_command(command,180)
   except subprocess.TimeoutExpired:
    errors.append(label+": превышен лимит загрузки 15 минут")
    print("Alternate-source download timed out at "+label,flush=True)
@@ -451,6 +464,19 @@ def run_youtube_import(job_id,youtube_url):
   if not jobs or jobs[0].get("status")!="processing": return
   job=jobs[0]
   user_id=job["user_id"]
+  metadata=job.get("metadata") or {}
+  if not isinstance(metadata,dict): metadata={}
+  hls_url=metadata.get("_worker_hls_url")
+  if hls_url:
+   parsed_hls=safe_public_url(str(hls_url))
+   hls_host=(parsed_hls.hostname or "").lower()
+   if hls_host!="yt.chocolatemoo53.com" and not hls_host.endswith(".googlevideo.com"):
+    raise RuntimeError("Недопустимый хост прямого видеопотока.")
+   metadata.pop("_worker_youtube_url",None)
+   metadata["_worker_source_method"]="invidious_hls"
+   patch(f"video_jobs?id=eq.{job_id}",{"status":"processing","metadata":metadata,"error_message":None})
+   run_render(job_id)
+   return
   storage_path=job.get("source_storage_path")
   # Primary path: self-hosted yt-dlp + EJS + BgUtils PO-token provider.
   # Tunelio remains an optional fallback only when explicitly configured.
@@ -602,14 +628,24 @@ def run_render(job_id):
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
   if not jobs:return
   job=jobs[0];src=job.get("source_storage_path");drive_id=job.get("source_drive_file_id")
-  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128)):
-   patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл не найден или недоступен."});return
+  metadata=job.get("metadata") or {}
+  if not isinstance(metadata,dict): metadata={}
+  hls_url=metadata.get("_worker_hls_url")
+  if hls_url:
+   parsed_hls=safe_public_url(str(hls_url))
+   hls_host=(parsed_hls.hostname or "").lower()
+   if hls_host!="yt.chocolatemoo53.com" and not hls_host.endswith(".googlevideo.com"):
+    raise RuntimeError("Недопустимый хост прямого видеопотока.")
+  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or hls_url):
+   patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
   clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds&order=clip_index.asc")
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
    root=Path(tmp);source=root/"source.mp4"
-   if drive_id:
+   if hls_url:
+    source=None
+   elif drive_id:
     downloaded=gdown.download(id=drive_id,output=str(source),quiet=True,fuzzy=True)
     if not downloaded or not source.exists() or source.stat().st_size==0: raise RuntimeError("Не удалось получить видео из Google Drive. Проверьте доступ «Все, у кого есть ссылка — Читатель».")
     if source.stat().st_size>500*1024*1024: raise RuntimeError("Видео из Google Drive превышает лимит 500 МБ.")
@@ -693,8 +729,13 @@ def run_render(job_id):
        display=accent_caption(display)
        subs.write(f"Dialogue: 0,{ass_time(sub_start)},{ass_time(sub_end)},Default,,0,0,0,,{display}\n")
      vf += f",ass=filename='{subtitle_file.as_posix()}'"
-    cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
-    result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
+    cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start)]
+    if hls_url:
+     cmd += ["-user_agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","-referer","https://www.youtube.com/","-rw_timeout","30000000","-i",str(hls_url)]
+    else:
+     cmd += ["-i",str(source)]
+    cmd += ["-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
+    result=run_bounded_command(cmd,900)
     if result.returncode or not out.exists() or out.stat().st_size==0:
      print(f"FFmpeg render failed for clip {clip['id']}: {result.stderr[-4000:]}",flush=True)
      patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
