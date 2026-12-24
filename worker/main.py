@@ -447,16 +447,19 @@ def resolve_vk_stream_url(alternate_url):
    if not stream_host.endswith(".okcdn.ru"):
     raise RuntimeError("Неожиданный CDN-хост VK.")
    headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Range":"bytes=0-1023"}
-   with requests.get(stream_url,headers=headers_vk,stream=True,timeout=(15,30)) as response:
-    if response.status_code not in (200,206):
-     raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code))
-    content_type=response.headers.get("Content-Type","").lower()
-    if content_type and not ("video/mp4" in content_type or "octet-stream" in content_type):
-     raise RuntimeError("CDN VK вернул неподдерживаемый Content-Type: "+content_type)
-    first=next(response.iter_content(1024),b"")
-    if len(first)<128:
-     raise RuntimeError("CDN VK вернул пустой поток.")
-    print(f"VK direct stream ready: {format_id}, host={stream_host}, range={response.headers.get('Content-Range')}",flush=True)
+   for byte_range in ("bytes=0-1023","bytes=1048576-1049599"):
+    range_headers=dict(headers_vk)
+    range_headers["Range"]=byte_range
+    with requests.get(stream_url,headers=range_headers,stream=True,timeout=(15,30)) as response:
+     if response.status_code not in (200,206):
+      raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code)+" на "+byte_range)
+     content_type=response.headers.get("Content-Type","").lower()
+     if content_type and not ("video/mp4" in content_type or "octet-stream" in content_type):
+      raise RuntimeError("CDN VK вернул неподдерживаемый Content-Type: "+content_type)
+     first=next(response.iter_content(1024),b"")
+     if len(first)<128:
+      raise RuntimeError("CDN VK вернул пустой поток.")
+     print(f"VK direct stream range probe: {format_id}, {byte_range}, status={response.status_code}, content-range={response.headers.get('Content-Range')}",flush=True)
    return stream_url
   except Exception as exc:
    errors.append(format_id+": "+str(exc)[:300])
@@ -467,32 +470,64 @@ def download_vk_direct(stream_url,destination,max_bytes=850*1024*1024):
  host=(parsed.hostname or "").lower()
  if not host.endswith(".okcdn.ru"):
   raise RuntimeError("Недопустимый CDN-хост VK.")
- headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Accept-Encoding":"identity"}
- total=0
- with requests.get(stream_url,headers=headers_vk,stream=True,timeout=(15,90)) as response:
-  if response.status_code not in (200,206):
-   raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code))
-  content_type=response.headers.get("Content-Type","").lower()
-  if content_type and not ("video/mp4" in content_type or "octet-stream" in content_type):
-   raise RuntimeError("CDN VK вернул неподдерживаемый Content-Type: "+content_type)
-  expected=int(response.headers.get("Content-Length") or 0)
-  if expected>max_bytes:
-   raise RuntimeError("Исходный файл VK превышает безопасный лимит 850 МБ.")
-  with open(destination,"wb") as output:
-   for block in response.iter_content(4*1024*1024):
-    if not block: continue
-    total+=len(block)
-    if total>max_bytes:
-     raise RuntimeError("Загрузка VK превысила безопасный лимит 850 МБ.")
-    output.write(block)
-    if total%(50*1024*1024)<4*1024*1024:
-     print(f"VK source download: {total//(1024*1024)} MiB",flush=True)
- if total<1024:
-  raise RuntimeError("CDN VK вернул пустой файл.")
- if expected and total!=expected:
-  raise RuntimeError(f"Размер загрузки VK не совпадает: получено {total}, ожидалось {expected}.")
- print(f"VK source downloaded: {total//(1024*1024)} MiB",flush=True)
+ base_headers={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Accept-Encoding":"identity"}
+ chunk_size=32*1024*1024
+ total_size=None
+ total_written=0
+ with open(destination,"wb") as output:
+  for start in range(0,max_bytes,chunk_size):
+   if total_size is not None and start>=total_size: break
+   end=start+chunk_size-1
+   if total_size is not None: end=min(end,total_size-1)
+   headers_vk=dict(base_headers)
+   headers_vk["Range"]=f"bytes={start}-{end}"
+   with requests.get(stream_url,headers=headers_vk,stream=True,timeout=(15,90)) as response:
+    if response.status_code not in (200,206):
+     raise RuntimeError(f"CDN VK ответил HTTP {response.status_code} на диапазон {start}-{end}.")
+    if response.status_code==200:
+     if start!=0:
+      raise RuntimeError("CDN VK проигнорировал диапазон после начала загрузки.")
+     expected=int(response.headers.get("Content-Length") or 0)
+     if expected>max_bytes:
+      raise RuntimeError("Исходный файл VK превышает безопасный лимит 850 МБ.")
+     for block in response.iter_content(4*1024*1024):
+      if not block: continue
+      total_written+=len(block)
+      if total_written>max_bytes: raise RuntimeError("Загрузка VK превысила безопасный лимит 850 МБ.")
+      output.write(block)
+      if total_written%(100*1024*1024)<4*1024*1024:
+       print(f"VK source download: {total_written//(1024*1024)} MiB",flush=True)
+     total_size=total_written
+     break
+    content_range=response.headers.get("Content-Range","")
+    match=__import__("re").match(r"bytes (\\d+)-(\\d+)/(\\d+)",content_range)
+    if not match:
+     raise RuntimeError("CDN VK не сообщил размер диапазона: "+content_range[:120])
+    actual_start,actual_end,actual_total=map(int,match.groups())
+    if actual_start!=start or actual_end>end:
+     raise RuntimeError("CDN VK вернул неверный диапазон байтов.")
+    if total_size is None:
+     total_size=actual_total
+     if total_size>max_bytes:
+      raise RuntimeError("Исходный файл VK превышает безопасный лимит 850 МБ.")
+    elif total_size!=actual_total:
+     raise RuntimeError("CDN VK изменил размер файла во время загрузки.")
+    written=0
+    for block in response.iter_content(4*1024*1024):
+     if not block: continue
+     output.write(block)
+     written+=len(block)
+     total_written+=len(block)
+    expected_bytes=actual_end-actual_start+1
+    if written!=expected_bytes:
+     raise RuntimeError(f"Неполный диапазон VK: получено {written}, ожидалось {expected_bytes}.")
+   if total_written%(100*1024*1024)<chunk_size:
+    print(f"VK source download: {total_written//(1024*1024)} / {total_size//(1024*1024)} MiB",flush=True)
+ if total_size is None or total_written!=total_size or total_written<1024:
+  raise RuntimeError(f"Загрузка VK неполная: получено {total_written}, ожидалось {total_size}.")
+ print(f"VK source downloaded: {total_written//(1024*1024)} MiB",flush=True)
  return destination
+
 
 def download_alternate_video(alternate_url,destination):
  parsed=safe_public_url(alternate_url)
