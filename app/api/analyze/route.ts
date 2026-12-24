@@ -486,7 +486,7 @@ function selectClipsFromTranscript(
   input: TranscriptSegment[],
   count: number,
   preferredDuration: number
-): SelectedClip[] {
+): Omit<SelectedClip, 'score'>[] {
   const segments = input
     .map((segment) => ({
       text: String(segment.text || '').replace(/\s+/g, ' ').trim(),
@@ -576,7 +576,13 @@ function selectClipsFromTranscript(
   }
   return selected
     .sort((a, b) => a.start_seconds - b.start_seconds)
-    .map(({ score: _score, ...clip }) => clip);
+    .map((clip) => ({
+      start_seconds: clip.start_seconds,
+      end_seconds: clip.end_seconds,
+      title: clip.title,
+      hook: clip.hook,
+      reason: clip.reason,
+    }));
 }
 
 export async function POST(req: Request) {
