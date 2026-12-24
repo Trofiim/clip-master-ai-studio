@@ -50,6 +50,23 @@ jobs:
         run: |
           yt-dlp --no-warnings --no-playlist -F "https://vk.com/video-244340293_456239017"
 
+      - name: Estimate 480p and 360p VK segment sizes
+        shell: bash
+        run: |
+          set -e
+          for format in url480 url360; do
+            echo "===== Sampling $format ====="
+            yt-dlp --no-warnings --no-playlist --download-sections "*00:00:00-00:00:10" \
+              --force-keyframes-at-cuts -f "$format" \
+              -o "/tmp/vk-$format.%(ext)s" \
+              "https://vk.com/video-244340293_456239017"
+            file=$(find /tmp -maxdepth 1 -name "vk-$format.*" -type f | head -n 1)
+            if [ -n "$file" ]; then
+              ls -lh "$file"
+              ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height -of default=noprint_wrappers=1 "$file"
+            fi
+          done
+
       - name: Probe public Piped and Invidious mirrors
         shell: bash
         run: |
