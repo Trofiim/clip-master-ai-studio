@@ -675,6 +675,13 @@ def health():return {"ok":True,"service":"clipmaster-ffmpeg-worker"}
 # Supabase-backed recovery loop survives Render process restarts.
 _worker_active=set()
 _worker_lock=__import__("threading").Lock()
+def keep_worker_awake(stop_event):
+ while not stop_event.wait(240):
+  try:
+   requests.get("https://clipmaster-ffmpeg-worker.onrender.com/health",timeout=15)
+  except Exception:
+   pass
+
 def recover_pending_jobs():
  while True:
   try:
@@ -685,6 +692,8 @@ def recover_pending_jobs():
     with _worker_lock:
      if job_id in _worker_active: continue
      _worker_active.add(job_id)
+    heartbeat_stop=__import__("threading").Event()
+    __import__("threading").Thread(target=keep_worker_awake,args=(heartbeat_stop,),daemon=True).start()
     try:
      metadata=job.get("metadata") or {}
      if not isinstance(metadata,dict): metadata={}
@@ -703,6 +712,7 @@ def recover_pending_jobs():
      try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
      except Exception: pass
     finally:
+     heartbeat_stop.set()
      with _worker_lock: _worker_active.discard(job_id)
    process_metricool_export_requests()
   except Exception:
@@ -773,7 +783,7 @@ def run_render(job_id,source_override=None):
    direct_stream=None
   if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or direct_stream or source_override):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
-  clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds&order=clip_index.asc")
+  clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds,status,storage_path&order=clip_index.asc")
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
@@ -789,9 +799,10 @@ def run_render(job_id,source_override=None):
     if not downloaded or not source.exists() or source.stat().st_size==0: raise RuntimeError("Не удалось получить видео из Google Drive. Проверьте доступ «Все, у кого есть ссылка — Читатель».")
     if source.stat().st_size>500*1024*1024: raise RuntimeError("Видео из Google Drive превышает лимит 500 МБ.")
    else: download_source(src,source)
-   ready=0
+   ready=sum(1 for clip in clips if clip.get("user_id")==job["user_id"] and clip.get("status")=="ready" and clip.get("storage_path"))
    for clip in clips:
     if clip.get("user_id")!=job["user_id"]:continue
+    if clip.get("status")=="ready" and clip.get("storage_path"):continue
     start=max(0,float(clip["start_seconds"]));duration=float(clip["end_seconds"])-start
     if duration<=0 or duration>240:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     out=root/(clip["id"]+".mp4")
@@ -886,7 +897,8 @@ def run_render(job_id,source_override=None):
      patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     path=f"{job['user_id']}/{job_id}/{clip['id']}.mp4";upload(path,out)
     patch(f"clips?id=eq.{clip['id']}",{"status":"ready","storage_path":path});ready+=1
-  patch(f"video_jobs?id=eq.{job_id}",{"status":"ready" if ready else "failed","error_message":None if ready else "FFmpeg не смог создать клипы."})
+  all_ready=ready==len(clips)
+  patch(f"video_jobs?id=eq.{job_id}",{"status":"ready" if all_ready else "failed","error_message":None if all_ready else f"Готово клипов: {ready} из {len(clips)}."})
  except Exception as exc:
   try:patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception:pass
