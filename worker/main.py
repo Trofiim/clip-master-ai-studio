@@ -504,7 +504,8 @@ def download_vk_direct(stream_url,destination,max_bytes=850*1024*1024):
     if not match:
      raise RuntimeError("CDN VK не сообщил размер диапазона: "+content_range[:120])
     actual_start,actual_end,actual_total=map(int,match.groups())
-    if actual_start!=start or actual_end>end:
+    expected_end=min(end,actual_total-1)
+    if actual_start!=start or actual_end!=expected_end:
      raise RuntimeError("CDN VK вернул неверный диапазон байтов.")
     if total_size is None:
      total_size=actual_total
