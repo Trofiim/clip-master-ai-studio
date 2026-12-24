@@ -421,14 +421,14 @@ def run_youtube_import(job_id,youtube_url):
     except Exception as yt_error:
      print("YouTube yt-dlp import failed: "+str(yt_error)[:1800],flush=True)
      try:
-      download_piped_video(youtube_url,source)
-     except Exception as piped_error:
-      print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
+      download_invidious_video(youtube_url,source)
+     except Exception as invidious_error:
+      print("Invidious fallback failed: "+str(invidious_error)[:1800],flush=True)
       try:
-       download_invidious_video(youtube_url,source)
-      except Exception as invidious_error:
-       print("Invidious fallback failed: "+str(invidious_error)[:1800],flush=True)
-       raise RuntimeError("Не удалось скачать видео через yt-dlp, Piped и Invidious. yt-dlp: "+str(yt_error)[:430]+" | Piped: "+str(piped_error)[:430]+" | Invidious: "+str(invidious_error)[:430])
+       download_piped_video(youtube_url,source)
+      except Exception as piped_error:
+       print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
+       raise RuntimeError("Не удалось скачать видео через yt-dlp, Invidious и Piped. yt-dlp: "+str(yt_error)[:430]+" | Invidious: "+str(invidious_error)[:430]+" | Piped: "+str(piped_error)[:430])
     storage_path=upload_source_in_parts(source,user_id,job_id)
   # Import and render are one automatic pipeline. Clear the durable import marker
   # before rendering so the recovery loop cannot start a second import/render.
