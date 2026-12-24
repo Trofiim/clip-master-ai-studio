@@ -274,6 +274,11 @@ PIPED_API_INSTANCES=[
  "https://pipedapi.drgns.space",
  "https://pipedapi.owo.si",
  "https://pipedapi.ducks.party",
+ "https://api.piped.private.coffee",
+ "https://pipedapi.darkness.services",
+ "https://pipedapi.orangenet.cc",
+ "https://piped-api.codespace.cz",
+ "https://pipedapi.reallyaweso.me",
 ]
 
 def piped_domain_root(api_host):
@@ -334,6 +339,65 @@ def download_piped_video(youtube_url,destination):
    errors.append(api_host+": "+str(api_error)[:220])
  raise RuntimeError("Резервные Piped-серверы не смогли отдать видео. "+" | ".join(errors[-9:])[-1400:])
 
+INVIDIOUS_INSTANCES=[
+ "https://inv.nadeko.net",
+ "https://invidious.nerdvpn.de",
+ "https://yt.chocolatemoo53.com",
+ "https://invidious.tiekoetter.com",
+]
+
+def download_invidious_video(youtube_url,destination):
+ parsed=urlparse(youtube_url)
+ query=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed.query)
+ video_id=(query.get("v") or [parsed.path.rstrip("/").split("/")[-1]])[0]
+ if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
+  raise RuntimeError("Не удалось извлечь ID видео для резервного Invidious-импорта.")
+ errors=[]
+ for base in INVIDIOUS_INSTANCES:
+  instance_host=urlparse(base).hostname or ""
+  try:
+   response=requests.get(base+"/api/v1/videos/"+video_id,params={"region":"AT"},headers={"User-Agent":"ClipMasterCloudImporter/1.0"},timeout=(8,18))
+   response.raise_for_status()
+   payload=response.json()
+   streams=payload.get("formatStreams") or []
+   candidates=[]
+   for item in streams:
+    if not isinstance(item,dict) or not item.get("url"): continue
+    mime=str(item.get("type") or "").lower()
+    container=str(item.get("container") or "").lower()
+    label=str(item.get("qualityLabel") or item.get("resolution") or "")
+    match=re.search(r"(\d{2,4})p",label)
+    height=int(match.group(1)) if match else 0
+    if (container=="mp4" or mime.startswith("video/mp4")) and 0<height<=480:
+     candidates.append((height,int(item.get("bitrate") or 0),item))
+   candidates.sort(key=lambda value:(value[0],value[1]),reverse=True)
+   if not candidates:
+    errors.append(instance_host+": нет подходящего MP4-потока до 480p")
+    continue
+   for height,bitrate,stream in candidates:
+    stream_url=str(stream["url"])
+    stream_parsed=safe_public_url(stream_url)
+    stream_host=stream_parsed.hostname or ""
+    if not (stream_host==instance_host or stream_host.endswith("."+instance_host) or stream_host=="googlevideo.com" or stream_host.endswith(".googlevideo.com")):
+     errors.append(instance_host+": поток вернул неожиданный домен")
+     continue
+    candidate=destination.with_name(destination.stem+"-invidious.mp4")
+    try:
+     fetch_authorized_video(stream_url,str(candidate))
+     size=candidate.stat().st_size if candidate.exists() else 0
+     if 1024<=size<=500*1024*1024:
+      candidate.replace(destination)
+      print(f"Invidious fallback downloaded {video_id} from {instance_host} at {height}p: {size} bytes",flush=True)
+      return destination
+     candidate.unlink(missing_ok=True)
+     errors.append(instance_host+": файл пустой или превышает 500 МБ")
+    except Exception as stream_error:
+     candidate.unlink(missing_ok=True)
+     errors.append(instance_host+": "+str(stream_error)[:220])
+  except Exception as api_error:
+   errors.append(instance_host+": "+str(api_error)[:220])
+ raise RuntimeError("Резервные Invidious-серверы не смогли отдать видео. "+" | ".join(errors[-4:])[-1200:])
+
 def run_youtube_import(job_id,youtube_url):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
@@ -354,7 +418,11 @@ def run_youtube_import(job_id,youtube_url):
       download_piped_video(youtube_url,source)
      except Exception as piped_error:
       print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
-      raise RuntimeError("Не удалось скачать видео через yt-dlp и Piped. yt-dlp: "+str(yt_error)[:650]+" | Piped: "+str(piped_error)[:650])
+      try:
+       download_invidious_video(youtube_url,source)
+      except Exception as invidious_error:
+       print("Invidious fallback failed: "+str(invidious_error)[:1800],flush=True)
+       raise RuntimeError("Не удалось скачать видео через yt-dlp, Piped и Invidious. yt-dlp: "+str(yt_error)[:430]+" | Piped: "+str(piped_error)[:430]+" | Invidious: "+str(invidious_error)[:430])
     storage_path=upload_source_in_parts(source,user_id,job_id)
   # Import and render are one automatic pipeline. Clear the durable import marker
   # before rendering so the recovery loop cannot start a second import/render.
