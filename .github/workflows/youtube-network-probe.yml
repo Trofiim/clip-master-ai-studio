@@ -61,6 +61,11 @@ jobs:
             "https://vk.com/video-244340293_456239017"
           echo "VK mirror probe exit=$?"
 
+      - name: List formats on the matching VK mirror
+        shell: bash
+        run: |
+          yt-dlp --no-warnings --no-playlist -F "https://vk.com/video-244340293_456239017"
+
       - name: Probe public Piped and Invidious mirrors
         shell: bash
         run: |
