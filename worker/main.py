@@ -389,15 +389,15 @@ def run_render(job_id):
        lines=[" ".join(words[:midpoint])," ".join(words[midpoint:])]
       return "\n".join(lines[:2])
      with open(subtitle_file,"w",encoding="utf-8") as subs:
-      subs.write("[Script Info]\\nScriptType: v4.00+\\nPlayResX: 720\\nPlayResY: 1280\\nWrapStyle: 2\\nScaledBorderAndShadow: yes\\n\\n")
-      subs.write("[V4+ Styles]\\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\\n")
-      subs.write("Style: Default,DejaVu Sans,17,&H00FFFFFF,&H000000FF,&H99000000,&H00000000,-1,0,0,0,100,100,0,0,1,1.2,0.8,2,48,48,185,1\\n\\n")
-      subs.write("[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\n")
+      subs.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n")
+      subs.write("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+      subs.write("Style: Default,DejaVu Sans,17,&H00FFFFFF,&H000000FF,&H99000000,&H00000000,-1,0,0,0,100,100,0,0,1,1.2,0.8,2,48,48,185,1\n\n")
+      subs.write("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
       for sub_start,sub_end,sub_text in selected:
        if sub_end<=sub_start: continue
        display=compact_lines(sub_text)
        display=accent_caption(display)
-       subs.write(f"Dialogue: 0,{ass_time(sub_start)},{ass_time(sub_end)},Default,,0,0,0,,{display}\\n")
+       subs.write(f"Dialogue: 0,{ass_time(sub_start)},{ass_time(sub_end)},Default,,0,0,0,,{display}\n")
      vf += f",ass=filename='{subtitle_file.as_posix()}'"
     cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
