@@ -1,0 +1,48 @@
+name: YouTube network probe
+
+on:
+  push:
+    branches:
+      - feature/niche-trend-control
+    paths:
+      - ".github/workflows/youtube-network-probe.yml"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install yt-dlp and BgUtils
+        shell: bash
+        run: |
+          python -m pip install --upgrade "yt-dlp[default]" "bgutil-ytdlp-pot-provider==2.0.2"
+          git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git "$RUNNER_TEMP/bgutil"
+          cd "$RUNNER_TEMP/bgutil/server"
+          deno install --allow-scripts=npm:canvas --frozen
+          nohup deno run --allow-env --allow-net --allow-ffi=. --allow-read=. ../src/main.ts -H 127.0.0.1 -p 4416 > "$RUNNER_TEMP/bgutil.log" 2>&1 &
+          for i in $(seq 1 30); do
+            if python -c 'import socket; s=socket.socket(); s.settimeout(1); s.connect(("127.0.0.1",4416)); s.close()' 2>/dev/null; then
+              echo "BgUtils provider is ready"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Test YouTube player response
+        shell: bash
+        run: |
+          yt-dlp --verbose --no-warnings --no-playlist \
+            --extractor-args "youtube:player-client=mweb,tv,web_safari;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" \
+            --remote-components ejs:github \
+            --get-title "https://www.youtube.com/watch?v=tuX32THwZ9Q"
