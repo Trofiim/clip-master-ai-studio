@@ -39,10 +39,57 @@ jobs:
             sleep 1
           done
 
-      - name: Test YouTube player response
+      - name: Test alternate YouTube player clients
         shell: bash
         run: |
-          yt-dlp --verbose --no-warnings --no-playlist \
-            --extractor-args "youtube:player-client=mweb,tv,web_safari;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" \
-            --remote-components ejs:github \
-            --get-title "https://www.youtube.com/watch?v=tuX32THwZ9Q"
+          set +e
+          for clients in "tv_embedded,web_embedded" "ios,android" "mweb,tv,web_safari"; do
+            echo "===== Testing player clients: $clients ====="
+            yt-dlp --verbose --no-warnings --no-playlist \
+              --extractor-args "youtube:player-client=$clients;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" \
+              --remote-components ejs:github \
+              --get-title "https://www.youtube.com/watch?v=tuX32THwZ9Q"
+            echo "===== Finished player clients: $clients (exit=$?) ====="
+          done
+          exit 0
+
+      - name: Probe public Piped and Invidious mirrors
+        shell: bash
+        run: |
+          python - <<'PY'
+          import requests
+          video_id = "tuX32THwZ9Q"
+          piped = [
+              "https://pipedapi.kavin.rocks", "https://pipedapi.leptons.xyz",
+              "https://pipedapi.nosebs.ru", "https://piped-api.privacy.com.de",
+              "https://pipedapi.adminforge.de", "https://api.piped.yt",
+              "https://pipedapi.drgns.space", "https://pipedapi.owo.si",
+              "https://pipedapi.ducks.party", "https://api.piped.private.coffee",
+              "https://pipedapi.darkness.services", "https://pipedapi.orangenet.cc",
+              "https://piped-api.codespace.cz", "https://pipedapi.reallyaweso.me",
+          ]
+          invidious = [
+              "https://inv.nadeko.net", "https://invidious.nerdvpn.de",
+              "https://yt.chocolatemoo53.com", "https://invidious.tiekoetter.com",
+          ]
+          for base in piped:
+              try:
+                  r = requests.get(base + "/streams/" + video_id, timeout=(5, 10), headers={"User-Agent":"ClipMasterProbe/1.0"})
+                  if r.ok:
+                      data = r.json()
+                      print("PIPED_OK", base, "videoStreams=", len(data.get("videoStreams") or []), "subtitles=", len(data.get("subtitles") or []), "proxy=", data.get("proxyUrl"))
+                  else:
+                      print("PIPED_HTTP", base, r.status_code)
+              except Exception as e:
+                  print("PIPED_ERR", base, str(e)[:180])
+          for base in invidious:
+              try:
+                  r = requests.get(base + "/api/v1/videos/" + video_id, params={"region":"AT"}, timeout=(5, 10), headers={"User-Agent":"ClipMasterProbe/1.0"})
+                  if r.ok:
+                      data = r.json()
+                      print("INVIDIOUS_OK", base, "formatStreams=", len(data.get("formatStreams") or []), "captions=", len(data.get("captions") or []))
+                  else:
+                      print("INVIDIOUS_HTTP", base, r.status_code)
+              except Exception as e:
+                  print("INVIDIOUS_ERR", base, str(e)[:180])
+          PY
