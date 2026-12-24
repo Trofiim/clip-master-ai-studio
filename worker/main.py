@@ -264,6 +264,76 @@ def download_youtube_video(youtube_url,destination):
   candidate.unlink(missing_ok=True)
  raise RuntimeError("Не удалось получить видео в пределах облачного лимита 500 МБ. Проверены варианты 480p, 360p и минимальное качество. "+ " | ".join(errors)[-1200:])
 
+PIPED_API_INSTANCES=[
+ "https://pipedapi.kavin.rocks",
+ "https://pipedapi.leptons.xyz",
+ "https://pipedapi.nosebs.ru",
+ "https://piped-api.privacy.com.de",
+ "https://pipedapi.adminforge.de",
+ "https://api.piped.yt",
+ "https://pipedapi.drgns.space",
+ "https://pipedapi.owo.si",
+ "https://pipedapi.ducks.party",
+]
+
+def piped_domain_root(api_host):
+ for prefix in ("pipedapi.","piped-api.","api."):
+  if api_host.startswith(prefix):
+   return api_host[len(prefix):]
+ return api_host
+
+def download_piped_video(youtube_url,destination):
+ parsed=urlparse(youtube_url)
+ query=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed.query)
+ video_id=(query.get("v") or [parsed.path.rstrip("/").split("/")[-1]])[0]
+ if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
+  raise RuntimeError("Не удалось извлечь ID видео для резервного Piped-импорта.")
+ errors=[]
+ for base in PIPED_API_INSTANCES:
+  api_host=urlparse(base).hostname or ""
+  root=piped_domain_root(api_host)
+  try:
+   response=requests.get(base+"/streams/"+video_id,headers={"User-Agent":"ClipMasterCloudImporter/1.0"},timeout=(8,18))
+   response.raise_for_status()
+   payload=response.json()
+   streams=payload.get("videoStreams") or []
+   candidates=[
+    item for item in streams
+    if isinstance(item,dict)
+    and item.get("url")
+    and not item.get("videoOnly",True)
+    and str(item.get("mimeType") or "").lower().startswith("video/mp4")
+    and 0<int(item.get("height") or 0)<=480
+   ]
+   candidates.sort(key=lambda item:(int(item.get("height") or 0),int(item.get("bitrate") or 0)),reverse=True)
+   if not candidates:
+    errors.append(api_host+": нет подходящего MP4-потока с аудио до 480p")
+    continue
+   proxy_host=urlparse(str(payload.get("proxyUrl") or "")).hostname or ""
+   for stream in candidates:
+    stream_url=str(stream["url"])
+    stream_parsed=safe_public_url(stream_url)
+    stream_host=stream_parsed.hostname or ""
+    if not (stream_host==api_host or stream_host.endswith("."+root) or (proxy_host and stream_host==proxy_host and proxy_host.endswith("."+root))):
+     errors.append(api_host+": поток вернул неожиданный домен")
+     continue
+    candidate=destination.with_name(destination.stem+"-piped.mp4")
+    try:
+     fetch_authorized_video(stream_url,str(candidate))
+     size=candidate.stat().st_size if candidate.exists() else 0
+     if 1024<=size<=500*1024*1024:
+      candidate.replace(destination)
+      print(f"Piped fallback downloaded {video_id} from {api_host} at {stream.get('height')}p: {size} bytes",flush=True)
+      return destination
+     candidate.unlink(missing_ok=True)
+     errors.append(api_host+": файл пустой или превышает 500 МБ")
+    except Exception as stream_error:
+     candidate.unlink(missing_ok=True)
+     errors.append(api_host+": "+str(stream_error)[:220])
+  except Exception as api_error:
+   errors.append(api_host+": "+str(api_error)[:220])
+ raise RuntimeError("Резервные Piped-серверы не смогли отдать видео. "+" | ".join(errors[-9:])[-1400:])
+
 def run_youtube_import(job_id,youtube_url):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
@@ -280,7 +350,11 @@ def run_youtube_import(job_id,youtube_url):
      download_youtube_video(youtube_url,source)
     except Exception as yt_error:
      print("YouTube yt-dlp import failed: "+str(yt_error)[:1800],flush=True)
-     raise RuntimeError("yt-dlp не смог получить видео с YouTube: "+str(yt_error)[:1400])
+     try:
+      download_piped_video(youtube_url,source)
+     except Exception as piped_error:
+      print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
+      raise RuntimeError("Не удалось скачать видео через yt-dlp и Piped. yt-dlp: "+str(yt_error)[:650]+" | Piped: "+str(piped_error)[:650])
     storage_path=upload_source_in_parts(source,user_id,job_id)
   # Import and render are one automatic pipeline. Clear the durable import marker
   # before rendering so the recovery loop cannot start a second import/render.
