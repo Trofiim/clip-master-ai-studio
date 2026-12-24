@@ -210,6 +210,33 @@ def fetch_authorized_video(raw,dest):
    if total<1024: raise RuntimeError("Полученный файл слишком мал или пуст.")
    return
  raise RuntimeError("Не удалось получить видеофайл.")
+def download_youtube_video(youtube_url,destination):
+ parsed=urlparse(youtube_url)
+ host=(parsed.hostname or "").lower()
+ if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
+  raise RuntimeError("Некорректная ссылка YouTube.")
+ command=[
+  "yt-dlp","--no-warnings","--no-playlist","--no-progress",
+  "--socket-timeout","30","--retries","3","--fragment-retries","3",
+  "--max-filesize","500M","--merge-output-format","mp4",
+  "-f","bv*[height<=1080]+ba/b[height<=1080]/b",
+  "--extractor-args","youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
+  "--remote-components","ejs:github",
+  "-o",str(destination),youtube_url
+ ]
+ try:
+  result=subprocess.run(command,capture_output=True,text=True,timeout=900,check=False)
+ except subprocess.TimeoutExpired:
+  raise RuntimeError("Загрузка YouTube превысила лимит 15 минут.")
+ if result.returncode!=0:
+  detail=(result.stderr or result.stdout or "yt-dlp завершился с ошибкой")[-1800:]
+  raise RuntimeError(detail)
+ if not destination.exists() or destination.stat().st_size<1024:
+  raise RuntimeError("yt-dlp не создал видеофайл.")
+ if destination.stat().st_size>500*1024*1024:
+  raise RuntimeError("Видео превышает лимит 500 МБ.")
+ return destination
+
 def run_youtube_import(job_id,youtube_url):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
@@ -217,20 +244,26 @@ def run_youtube_import(job_id,youtube_url):
   job=jobs[0]
   user_id=job["user_id"]
   storage_path=job.get("source_storage_path")
-  # Reuse an already-uploaded source after restart; do not spend Tunelio credits again.
+  # Primary path: self-hosted yt-dlp + EJS + BgUtils PO-token provider.
+  # Tunelio remains an optional fallback only when explicitly configured.
   if not storage_path:
-   if not TUNELIO_API_KEY: raise RuntimeError("На Render не задан TUNELIO_API_KEY.")
-   response=request_with_retry("GET","https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
-   response.raise_for_status()
-   payload=response.json()
-   if payload.get("status")!="ok" or not payload.get("url"): raise RuntimeError("Tunelio не смог подготовить видео: "+str(payload.get("status") or "неизвестная ошибка"))
-   download_url=str(payload["url"])
-   parsed=safe_public_url(download_url)
-   if parsed.hostname not in ("tunelio.dev","www.tunelio.dev") and not parsed.hostname.endswith(".tunelio.dev"):
-    raise RuntimeError("Tunelio вернул ссылку на неожиданный домен.")
    with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
     source=Path(tmp)/"source-video.mp4"
-    fetch_authorized_video(download_url,str(source))
+    try:
+     download_youtube_video(youtube_url,source)
+    except Exception as yt_error:
+     if not TUNELIO_API_KEY:
+      raise RuntimeError("yt-dlp не смог получить видео с YouTube: "+str(yt_error)[:350])
+     response=request_with_retry("GET","https://tunelio.dev/create",params={"url":youtube_url,"quality":"720p"},headers={"Authorization":f"Bearer {TUNELIO_API_KEY}"},timeout=60)
+     response.raise_for_status()
+     payload=response.json()
+     if payload.get("status")!="ok" or not payload.get("url"):
+      raise RuntimeError("Не сработали yt-dlp и резервный импорт Tunelio: "+str(payload.get("status") or yt_error)[:350])
+     download_url=str(payload["url"])
+     parsed=safe_public_url(download_url)
+     if parsed.hostname not in ("tunelio.dev","www.tunelio.dev") and not parsed.hostname.endswith(".tunelio.dev"):
+      raise RuntimeError("Tunelio вернул ссылку на неожиданный домен.")
+     fetch_authorized_video(download_url,str(source))
     storage_path=upload_source_in_parts(source,user_id,job_id)
   # Import and render are one automatic pipeline. Clear the durable import marker
   # before rendering so the recovery loop cannot start a second import/render.
