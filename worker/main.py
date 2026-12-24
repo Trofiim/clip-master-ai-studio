@@ -359,6 +359,41 @@ def start_recovery_worker():
  import threading
  threading.Thread(target=recover_pending_jobs,daemon=True,name="clipmaster-recovery").start()
 
+def validate_rendered_mp4(path,expected_duration,ratio):
+ try:
+  probe=subprocess.run(
+   ["ffprobe","-v","error","-show_entries","format=duration:stream=codec_type,codec_name,width,height","-of","json",str(path)],
+   capture_output=True,text=True,timeout=30
+  )
+  if probe.returncode!=0:
+   return "ffprobe не смог прочитать MP4: "+(probe.stderr or "неизвестная ошибка")[-500:]
+  data=json.loads(probe.stdout or "{}")
+  video=next((stream for stream in data.get("streams",[]) if stream.get("codec_type")=="video"),None)
+  if not video:
+   return "В MP4 отсутствует видеодорожка."
+  if video.get("codec_name")!="h264":
+   return "Неожиданный видеокодек: "+str(video.get("codec_name"))
+  expected_dimensions={"9:16":(720,1280),"1:1":(720,720),"16:9":(1280,720)}
+  expected=expected_dimensions.get(ratio,expected_dimensions["9:16"])
+  actual=(int(video.get("width") or 0),int(video.get("height") or 0))
+  if actual!=expected:
+   return f"Неверное разрешение MP4: {actual[0]}x{actual[1]}, ожидалось {expected[0]}x{expected[1]}."
+  actual_duration=float((data.get("format") or {}).get("duration") or 0)
+  tolerance=max(2.5,expected_duration*0.03)
+  if actual_duration<=0 or abs(actual_duration-expected_duration)>tolerance:
+   return f"Неверная длительность MP4: {actual_duration:.2f} сек. вместо {expected_duration:.2f} сек."
+  if path.stat().st_size<10000:
+   return "MP4 слишком мал для корректного видео."
+  decode=subprocess.run(
+   ["ffmpeg","-v","error","-i",str(path),"-f","null","-"],
+   capture_output=True,text=True,timeout=120
+  )
+  if decode.returncode!=0:
+   return "Ошибка декодирования MP4: "+(decode.stderr or "неизвестная ошибка")[-500:]
+  return None
+ except Exception as exc:
+  return "Проверка MP4 завершилась ошибкой: "+str(exc)[:400]
+
 def run_render(job_id):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
@@ -459,6 +494,10 @@ def run_render(job_id):
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
     if result.returncode or not out.exists() or out.stat().st_size==0:
      print(f"FFmpeg render failed for clip {clip['id']}: {result.stderr[-4000:]}",flush=True)
+     patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
+    validation_error=validate_rendered_mp4(out,duration,job.get("aspect_ratio","9:16"))
+    if validation_error:
+     print(f"MP4 validation failed for clip {clip['id']}: {validation_error}",flush=True)
      patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     path=f"{job['user_id']}/{job_id}/{clip['id']}.mp4";upload(path,out)
     patch(f"clips?id=eq.{clip['id']}",{"status":"ready","storage_path":path});ready+=1
