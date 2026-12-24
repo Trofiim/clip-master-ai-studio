@@ -338,6 +338,12 @@ def run_render(job_id):
        selected.append((max(0.0,seg_start-start),min(duration,seg_end-start),text))
      except (TypeError,ValueError,AttributeError):
       continue
+    selected.sort(key=lambda item:item[0])
+    for index in range(len(selected)-1):
+     current=selected[index]
+     next_start=selected[index+1][0]
+     if next_start<current[1]:
+      selected[index]=(current[0],max(current[0]+0.25,next_start),current[2])
     vf=video_filter(job.get("aspect_ratio","9:16"))
     if selected:
      import re,textwrap
