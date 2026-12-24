@@ -271,6 +271,12 @@ def run_youtube_import(job_id,youtube_url):
   if not isinstance(metadata,dict): metadata={}
   metadata.pop("_worker_youtube_url",None)
   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
+  # A source-only import is valid even when no clip timecodes have been saved yet.
+  # Keep the original video available for later editing instead of failing the job.
+  clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=1")
+  if not clips:
+   patch(f"video_jobs?id=eq.{job_id}",{"status":"awaiting_source","error_message":None})
+   return
   run_render(job_id)
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
