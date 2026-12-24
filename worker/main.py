@@ -500,7 +500,7 @@ def download_vk_direct(stream_url,destination,max_bytes=850*1024*1024):
      total_size=total_written
      break
     content_range=response.headers.get("Content-Range","")
-    match=__import__("re").match(r"bytes (\\d+)-(\\d+)/(\\d+)",content_range)
+    match=__import__("re").match(r"bytes (\d+)-(\d+)/(\d+)",content_range)
     if not match:
      raise RuntimeError("CDN VK не сообщил размер диапазона: "+content_range[:120])
     actual_start,actual_end,actual_total=map(int,match.groups())
