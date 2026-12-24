@@ -349,7 +349,7 @@ def run_render(job_id):
       seconds,centis=divmod(centis,100)
       return f"{hours}:{minutes:02d}:{seconds:02d}.{centis:02d}"
      def ass_escape(value):
-      return str(value).replace("\\\\","\\\\\\\\").replace("{","\\\\{").replace("}","\\\\}").replace("\\n"," ")
+      return str(value).replace("\\","\\\\").replace("{","\\{").replace("}","\\}").replace("\n"," ")
      accent_terms=("Audi TT","Volkswagen","Porsche","Chery","Changan","Exeed","Zeekr","Geely","Skoda","Golf","Jetta","Octavia","Made in Japan","Made in Germany","Made in China","ESP")
      def accent_caption(value):
       escaped=ass_escape(value)
@@ -360,7 +360,7 @@ def run_render(job_id):
         match=found
         break
       if match:
-       return escaped[:match.start()]+"{\\\\c&H0057C8FF&\\\\b1}"+escaped[match.start():match.end()]+"{\\\\rDefault}"+escaped[match.end():]
+       return escaped[:match.start()]+"{\\c&H0057C8FF&\\b1}"+escaped[match.start():match.end()]+"{\\rDefault}"+escaped[match.end():]
       words=list(re.finditer(r"(?<![\\w])[^\\W\\d_]{5,}(?![\\w])",escaped,re.UNICODE))
       if words:
        found=words[0]
