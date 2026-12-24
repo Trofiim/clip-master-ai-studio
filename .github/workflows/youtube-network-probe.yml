@@ -177,7 +177,7 @@ jobs:
           import html, json, re
           from pathlib import Path
 
-          timestamp_re = re.compile(r"^((?:\\d{2,}:)?\\d{2}:\\d{2}[.,]\\d{3})\\s+-->\\s+((?:\\d{2,}:)?\\d{2}:\\d{2}[.,]\\d{3})")
+          timestamp_re = re.compile(r"^((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})")
           def to_seconds(value):
               parts = [float(part.replace(",", ".")) for part in value.split(":")]
               total = 0.0
@@ -185,17 +185,17 @@ jobs:
                   total = total * 60 + part
               return total
 
-          lines = Path("transcript.vtt").read_text(encoding="utf-8").replace("\\r", "").split("\\n")
+          lines = Path("transcript.vtt").read_text(encoding="utf-8").replace("\r", "").split("\n")
           raw, current = [], None
           for line in lines:
               match = timestamp_re.match(line)
               if match:
                   if current:
                       text = " ".join(current["lines"])
-                      text = re.sub(r"<\\d{2}:\\d{2}:\\d{2}\\.\\d{3}>", " ", text)
+                      text = re.sub(r"<\d{2}:\d{2}:\d{2}\.\d{3}>", " ", text)
                       text = re.sub(r"</?c[^>]*>", " ", text)
                       text = re.sub(r"<[^>]+>", " ", text)
-                      text = re.sub(r"\\s+", " ", html.unescape(text)).strip()
+                      text = re.sub(r"\s+", " ", html.unescape(text)).strip()
                       if current["end"] - current["start"] >= 0.08 and text:
                           raw.append({"start": current["start"], "end": current["end"], "text": text})
                   current = {"start": to_seconds(match.group(1)), "end": to_seconds(match.group(2)), "lines": []}
@@ -203,21 +203,21 @@ jobs:
                   current["lines"].append(line.strip())
           if current:
               text = " ".join(current["lines"])
-              text = re.sub(r"<\\d{2}:\\d{2}:\\d{2}\\.\\d{3}>", " ", text)
+              text = re.sub(r"<\d{2}:\d{2}:\d{2}\.\d{3}>", " ", text)
               text = re.sub(r"</?c[^>]*>", " ", text)
               text = re.sub(r"<[^>]+>", " ", text)
-              text = re.sub(r"\\s+", " ", html.unescape(text)).strip()
+              text = re.sub(r"\s+", " ", html.unescape(text)).strip()
               if current["end"] - current["start"] >= 0.08 and text:
                   raw.append({"start": current["start"], "end": current["end"], "text": text})
 
           def normalized(word):
-              return re.sub(r"^[^\\wА-Яа-яЁё]+|[^\\wА-Яа-яЁё]+$", "", word, flags=re.UNICODE).lower()
+              return re.sub(r"^[^\wА-Яа-яЁё]+|[^\wА-Яа-яЁё]+$", "", word, flags=re.UNICODE).lower()
 
           clean, history, previous_end = [], [], None
           for cue in raw:
               if previous_end is None or cue["start"] - previous_end > 1.5:
                   history = []
-              tokens = [(normalized(match.group()), match.end()) for match in re.finditer(r"\\S+", cue["text"]) if normalized(match.group())]
+              tokens = [(normalized(match.group()), match.end()) for match in re.finditer(r"\S+", cue["text"]) if normalized(match.group())]
               words = [item[0] for item in tokens]
               overlap = 0
               for size in range(min(30, len(history), len(words)), 1, -1):
@@ -229,7 +229,7 @@ jobs:
                   text = text[tokens[overlap - 1][1]:].lstrip(" ,.;:!?—-")
               if text.strip():
                   clean.append({"start": cue["start"], "end": cue["end"], "text": text.strip()})
-                  history.extend(normalized(match.group()) for match in re.finditer(r"\\S+", text) if normalized(match.group()))
+                  history.extend(normalized(match.group()) for match in re.finditer(r"\S+", text) if normalized(match.group()))
                   history = history[-80:]
               previous_end = cue["end"]
 
@@ -244,8 +244,8 @@ jobs:
 
           def clean_text(value):
               value = re.sub(r">>", "", value)
-              value = re.sub(r"\\[(?:смех|музыка|фыркает|аплодисменты)[^\\]]*\\]", "", value, flags=re.I)
-              return re.sub(r"\\s+", " ", value).strip()
+              value = re.sub(r"\[(?:смех|музыка|фыркает|аплодисменты)[^\]]*\]", "", value, flags=re.I)
+              return re.sub(r"\s+", " ", value).strip()
 
           def captions_for_range(start, end):
               cues = []
