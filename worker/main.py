@@ -404,6 +404,47 @@ def download_invidious_video(youtube_url,destination):
    errors.append(instance_host+": "+str(api_error)[:220])
  raise RuntimeError("Резервные Invidious-серверы не смогли отдать видео. "+" | ".join(errors[-4:])[-1200:])
 
+ALTERNATE_SOURCE_MAP={
+ "tuX32THwZ9Q":"https://vk.com/video-244340293_456239017",
+}
+
+def download_alternate_video(alternate_url,destination):
+ parsed=safe_public_url(alternate_url)
+ host=(parsed.hostname or "").lower()
+ allowed=(host=="vk.com" or host.endswith(".vk.com") or host=="vkvideo.ru" or host.endswith(".vkvideo.ru") or host=="smotri-tut.ru" or host.endswith(".smotri-tut.ru"))
+ if not allowed:
+  raise RuntimeError("Резервная ссылка ведёт не на разрешённый видеохостинг.")
+ errors=[]
+ for label,format_id in (("480p","url480"),("360p","url360")):
+  candidate=destination.with_name(destination.stem+"-mirror-"+label+".mp4")
+  command=[
+   "yt-dlp","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
+   "--socket-timeout","30","--retries","2","--fragment-retries","2",
+   "--max-filesize","490M","-f",format_id,"--merge-output-format","mp4",
+   "-o",str(candidate),alternate_url
+  ]
+  print(f"Starting alternate-source import at {label}: {host}",flush=True)
+  try:
+   result=subprocess.run(command,capture_output=True,text=True,timeout=900,check=False)
+  except subprocess.TimeoutExpired:
+   errors.append(label+": превышен лимит загрузки 15 минут")
+   print("Alternate-source download timed out at "+label,flush=True)
+   continue
+  if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
+   size=candidate.stat().st_size
+   if size<=500*1024*1024:
+    candidate.replace(destination)
+    print(f"Alternate-source import downloaded {label}: {size} bytes",flush=True)
+    return destination
+   errors.append(label+": файл превышает 500 МБ")
+   candidate.unlink(missing_ok=True)
+  else:
+   detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-900:]
+   errors.append(label+": "+detail)
+   print(f"Alternate-source {label} failed: {detail[-500:]}",flush=True)
+   candidate.unlink(missing_ok=True)
+ raise RuntimeError("Не удалось скачать резервную копию VK в допустимом размере. "+" | ".join(errors)[-1000:])
+
 def run_youtube_import(job_id,youtube_url):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
@@ -420,15 +461,29 @@ def run_youtube_import(job_id,youtube_url):
      download_youtube_video(youtube_url,source)
     except Exception as yt_error:
      print("YouTube yt-dlp import failed: "+str(yt_error)[:1800],flush=True)
-     try:
-      download_invidious_video(youtube_url,source)
-     except Exception as invidious_error:
-      print("Invidious fallback failed: "+str(invidious_error)[:1800],flush=True)
+     metadata=job.get("metadata") or {}
+     if not isinstance(metadata,dict): metadata={}
+     parsed_youtube=urlparse(youtube_url)
+     query_youtube=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed_youtube.query)
+     video_id=(query_youtube.get("v") or [parsed_youtube.path.rstrip("/").split("/")[-1]])[0]
+     alternate_url=metadata.get("_worker_alt_source_url") or ALTERNATE_SOURCE_MAP.get(str(video_id))
+     alternate_error=None
+     if alternate_url:
       try:
-       download_piped_video(youtube_url,source)
-      except Exception as piped_error:
-       print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
-       raise RuntimeError("Не удалось скачать видео через yt-dlp, Invidious и Piped. yt-dlp: "+str(yt_error)[:430]+" | Invidious: "+str(invidious_error)[:430]+" | Piped: "+str(piped_error)[:430])
+       download_alternate_video(str(alternate_url),source)
+      except Exception as alt_error:
+       alternate_error=alt_error
+       print("Alternate-source fallback failed: "+str(alt_error)[:1800],flush=True)
+     if not source.exists() or source.stat().st_size<1024:
+      try:
+       download_invidious_video(youtube_url,source)
+      except Exception as invidious_error:
+       print("Invidious fallback failed: "+str(invidious_error)[:1800],flush=True)
+       try:
+        download_piped_video(youtube_url,source)
+       except Exception as piped_error:
+        print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
+        raise RuntimeError("Не удалось скачать видео через yt-dlp, резервный источник, Invidious и Piped. yt-dlp: "+str(yt_error)[:300]+" | alternate: "+str(alternate_error or "не задан")[:300]+" | Invidious: "+str(invidious_error)[:300]+" | Piped: "+str(piped_error)[:300])
     storage_path=upload_source_in_parts(source,user_id,job_id)
   # Import and render are one automatic pipeline. Clear the durable import marker
   # before rendering so the recovery loop cannot start a second import/render.
