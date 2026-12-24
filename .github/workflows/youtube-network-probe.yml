@@ -174,7 +174,7 @@ jobs:
         shell: bash
         run: |
           python - <<'PY'
-          import html, json, re
+          import html, json, re, requests
           from pathlib import Path
 
           timestamp_re = re.compile(r"^((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})")
@@ -286,10 +286,42 @@ jobs:
               item["aspect_ratio"] = "9:16"
               item["status"] = "planned"
 
+          api_response = requests.get("https://yt.chocolatemoo53.com/api/v1/videos/tuX32THwZ9Q", params={"region":"AT"}, timeout=20)
+          api_response.raise_for_status()
+          video_data = api_response.json()
+          hls_url = video_data.get("hlsUrl")
+          adaptive = video_data.get("adaptiveFormats") or []
+          video_streams = [item for item in adaptive if str(item.get("type","")).startswith("video/mp4") and item.get("url")]
+          audio_streams = [item for item in adaptive if str(item.get("type","")).startswith("audio/mp4") and item.get("url")]
+          video_stream = next((item for item in video_streams if item.get("qualityLabel") == "640p"), None) or next((item for item in video_streams if item.get("qualityLabel") == "428p"), None) or (video_streams[0] if video_streams else None)
+          audio_stream = next((item for item in audio_streams if item.get("audioQuality") == "AUDIO_QUALITY_MEDIUM"), None) or (audio_streams[0] if audio_streams else None)
+          probe_headers = {"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36", "Referer":"https://www.youtube.com/", "Range":"bytes=0-1023"}
+          if hls_url:
+              try:
+                  hls_response = requests.get(hls_url, headers=probe_headers, timeout=20, stream=True)
+                  first = next(hls_response.iter_content(256), b"")
+                  print("INVIDIOUS_HLS_PROBE", hls_response.status_code, hls_response.headers.get("Content-Type"), "bytes", len(first), "prefix", first[:80])
+                  hls_response.close()
+              except Exception as error:
+                  print("INVIDIOUS_HLS_PROBE_ERROR", str(error)[:250])
+          for label, item in (("video", video_stream), ("audio", audio_stream)):
+              if item:
+                  try:
+                      response = requests.get(item["url"], headers=probe_headers, timeout=20, stream=True)
+                      first = next(response.iter_content(256), b"")
+                      print("INVIDIOUS_ADAPTIVE_PROBE", label, item.get("qualityLabel"), response.status_code, response.headers.get("Content-Type"), response.headers.get("Content-Range"), "bytes", len(first))
+                      response.close()
+                  except Exception as error:
+                      print("INVIDIOUS_ADAPTIVE_PROBE_ERROR", label, str(error)[:250])
+
           payload = {
               "video_id": "tuX32THwZ9Q",
               "source_url": "https://www.youtube.com/watch?v=tuX32THwZ9Q",
               "alternate_source_url": "https://vk.com/video-244340293_456239017",
+              "hls_url": hls_url,
+              "video_stream_url": video_stream.get("url") if video_stream else None,
+              "video_stream_quality": video_stream.get("qualityLabel") if video_stream else None,
+              "audio_stream_url": audio_stream.get("url") if audio_stream else None,
               "clips": specs,
               "captionSegments": [segment for item in specs for segment in captions_for_range(item["start_seconds"], item["end_seconds"])],
           }
