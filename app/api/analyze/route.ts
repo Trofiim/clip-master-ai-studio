@@ -506,6 +506,69 @@ async function fetchPipedTranscript(videoId: string): Promise<TranscriptResult> 
   throw new Error('Piped не смог получить субтитры: ' + errors.join(' | ').slice(0, 900));
 }
 
+const INVIDIOUS_CAPTION_INSTANCES = [
+  'https://inv.nadeko.net',
+  'https://invidious.nerdvpn.de',
+  'https://yt.chocolatemoo53.com',
+  'https://invidious.tiekoetter.com',
+];
+
+async function fetchInvidiousTranscript(videoId: string): Promise<TranscriptResult> {
+  const results = await Promise.all(INVIDIOUS_CAPTION_INSTANCES.map(async (base) => {
+    try {
+      const apiResponse = await fetchWithTimeout(
+        base + '/api/v1/videos/' + encodeURIComponent(videoId) + '?region=AT',
+        { headers: { 'User-Agent': 'ClipMaster/1.0' } },
+        8000
+      );
+      if (!apiResponse.ok) throw new Error('API HTTP ' + apiResponse.status);
+      const payload: any = await apiResponse.json();
+      const captions = Array.isArray(payload?.captions)
+        ? payload.captions.filter((item: any) => item?.url && item?.language_code)
+        : [];
+      if (!captions.length) throw new Error('нет дорожек субтитров');
+      captions.sort((a: any, b: any) => {
+        const rank = (item: any) => {
+          const code = String(item.language_code || '').toLowerCase();
+          const label = String(item.label || '').toLowerCase();
+          return (code.startsWith('ru') ? 0 : code.startsWith('en') ? 1 : 2)
+            + (/auto|автомат/i.test(label) ? 0.1 : 0);
+        };
+        return rank(a) - rank(b);
+      });
+      const selected = captions[0];
+      const instanceHost = new URL(base).hostname;
+      const captionUrl = new URL(selected.url, base);
+      if (captionUrl.protocol !== 'https:' ||
+          !(captionUrl.hostname === instanceHost || captionUrl.hostname.endsWith('.' + instanceHost))) {
+        throw new Error('ссылка субтитров ведёт на неожиданный домен');
+      }
+      const captionResponse = await fetchWithTimeout(captionUrl.toString(), {
+        headers: { 'User-Agent': 'ClipMaster/1.0' },
+      }, 9000);
+      if (!captionResponse.ok) throw new Error('загрузка VTT HTTP ' + captionResponse.status);
+      const segments = parseVttTranscript(await captionResponse.text());
+      if (!segments.length) throw new Error('VTT не содержит распознанных реплик');
+      const label = String(selected.label || '');
+      return {
+        text: segments.map((segment) => segment.text).join(' '),
+        segments,
+        language: String(selected.language_code || 'unknown'),
+        kind: /auto|автомат/i.test(label) ? 'asr' as const : 'manual' as const,
+        source: 'Invidious captions (' + base + ')',
+      } satisfies TranscriptResult;
+    } catch (error: any) {
+      return { error: base + ': ' + (error?.message || 'неизвестная ошибка') };
+    }
+  }));
+  const success = results.find((result): result is TranscriptResult => 'segments' in result);
+  if (success) return success;
+  const errors = results
+    .filter((result) => typeof result.error === 'string')
+    .map((result) => result.error as string);
+  throw new Error('Invidious не смог получить субтитры: ' + errors.join(' | ').slice(0, 900));
+}
+
 async function getTranscript(videoId: string): Promise<TranscriptResult> {
   // First try YouTube's own public caption tracks. This path does not consume
   // Supadata credits or require a paid API token.
@@ -537,12 +600,14 @@ async function getTranscript(videoId: string): Promise<TranscriptResult> {
     youtubeError = error?.message || 'Не удалось получить субтитры напрямую из YouTube.';
   }
 
-  let pipedError = '';
-  try {
-    return await fetchPipedTranscript(videoId);
-  } catch (error: any) {
-    pipedError = error?.message || 'Piped недоступен.';
-  }
+  const [pipedResult, invidiousResult] = await Promise.allSettled([
+    fetchPipedTranscript(videoId),
+    fetchInvidiousTranscript(videoId),
+  ]);
+  if (pipedResult.status === 'fulfilled') return pipedResult.value;
+  const pipedError = pipedResult.reason?.message || 'Piped недоступен.';
+  if (invidiousResult.status === 'fulfilled') return invidiousResult.value;
+  const invidiousError = invidiousResult.reason?.message || 'Invidious недоступен.';
 
   // Supadata is credit-based, so it is used only when explicitly enabled.
   if (process.env.SUPADATA_API_KEY && process.env.ENABLE_SUPADATA_FALLBACK === 'true') {
@@ -554,7 +619,7 @@ async function getTranscript(videoId: string): Promise<TranscriptResult> {
     }
   }
 
-  throw new Error('YouTube: ' + youtubeError + '. Бесплатный резервный Piped также не смог получить субтитры: ' + pipedError + '. Автоматическая расшифровка без доступных дорожек субтитров пока не запущена.');
+  throw new Error('YouTube: ' + youtubeError + '. Piped: ' + pipedError + '. Invidious: ' + invidiousError + '. Автоматическая расшифровка без доступных дорожек субтитров пока не запущена.');
 }
 
 function formatTimestamp(seconds: number): string {
