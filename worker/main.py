@@ -401,7 +401,9 @@ def run_render(job_id):
      vf += f",ass=filename='{subtitle_file.as_posix()}'"
     cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
-    if result.returncode or not out.exists() or out.stat().st_size==0:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
+    if result.returncode or not out.exists() or out.stat().st_size==0:
+     print(f"FFmpeg render failed for clip {clip['id']}: {result.stderr[-4000:]}",flush=True)
+     patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     path=f"{job['user_id']}/{job_id}/{clip['id']}.mp4";upload(path,out)
     patch(f"clips?id=eq.{clip['id']}",{"status":"ready","storage_path":path});ready+=1
   patch(f"video_jobs?id=eq.{job_id}",{"status":"ready" if ready else "failed","error_message":None if ready else "FFmpeg не смог создать клипы."})
