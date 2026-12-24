@@ -87,7 +87,9 @@ jobs:
                   r = requests.get(base + "/api/v1/videos/" + video_id, params={"region":"AT"}, timeout=(5, 10), headers={"User-Agent":"ClipMasterProbe/1.0"})
                   if r.ok:
                       data = r.json()
-                      print("INVIDIOUS_OK", base, "formatStreams=", len(data.get("formatStreams") or []), "captions=", len(data.get("captions") or []))
+                      adaptive = data.get("adaptiveFormats") or []
+                    sample = [(x.get("type"), x.get("qualityLabel"), x.get("quality"), x.get("audioQuality"), bool(x.get("url"))) for x in adaptive[:8]]
+                    print("INVIDIOUS_OK", base, "formatStreams=", len(data.get("formatStreams") or []), "adaptiveFormats=", len(adaptive), "captions=", len(data.get("captions") or []), "sample=", sample, "dashUrl=", bool(data.get("dashUrl")), "hlsUrl=", bool(data.get("hlsUrl")))
                   else:
                       print("INVIDIOUS_HTTP", base, r.status_code)
               except Exception as e:
