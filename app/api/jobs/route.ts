@@ -249,7 +249,7 @@ export async function GET(req: Request) {
     }
 
     try {
-      const response = await fetch(workerUrl.replace(/\\/+$/, '') + '/youtube', {
+      const response = await fetch(workerUrl.replace(/\/+$/, '') + '/youtube', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Worker-Secret': workerSecret },
         body: JSON.stringify({ job_id: job.id, youtube_url: job.source_url }),
