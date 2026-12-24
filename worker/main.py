@@ -215,27 +215,43 @@ def download_youtube_video(youtube_url,destination):
  host=(parsed.hostname or "").lower()
  if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
   raise RuntimeError("Некорректная ссылка YouTube.")
- command=[
-  "yt-dlp","--no-warnings","--no-playlist","--no-progress",
-  "--socket-timeout","30","--retries","3","--fragment-retries","3",
-  "--max-filesize","500M","--merge-output-format","mp4",
-  "-f","bv*[height<=1080]+ba/b[height<=1080]/b",
-  "--extractor-args","youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
-  "--remote-components","ejs:github",
-  "-o",str(destination),youtube_url
+ # Long source videos can exceed Supabase's total per-job upload budget at 720p/1080p.
+ # Try progressively smaller single-file formats, checking the actual file size each time.
+ variants=[
+  ("480p","best[height<=480][ext=mp4]/best[height<=480]/worst[ext=mp4]/worst"),
+  ("360p","best[height<=360][ext=mp4]/best[height<=360]/worst[ext=mp4]/worst"),
+  ("lowest available","worst[ext=mp4]/worst"),
  ]
- try:
-  result=subprocess.run(command,capture_output=True,text=True,timeout=900,check=False)
- except subprocess.TimeoutExpired:
-  raise RuntimeError("Загрузка YouTube превысила лимит 15 минут.")
- if result.returncode!=0:
-  detail=(result.stderr or result.stdout or "yt-dlp завершился с ошибкой")[-1800:]
-  raise RuntimeError(detail)
- if not destination.exists() or destination.stat().st_size<1024:
-  raise RuntimeError("yt-dlp не создал видеофайл.")
- if destination.stat().st_size>500*1024*1024:
-  raise RuntimeError("Видео превышает лимит 500 МБ.")
- return destination
+ errors=[]
+ for label,format_selector in variants:
+  candidate=destination.with_name(destination.stem+"-"+label.replace(" ","-")+".mp4")
+  command=[
+   "yt-dlp","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
+   "--socket-timeout","30","--retries","3","--fragment-retries","3",
+   "--max-filesize","490M","--merge-output-format","mp4",
+   "-f",format_selector,
+   "--extractor-args","youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
+   "--remote-components","ejs:github",
+   "-o",str(candidate),youtube_url
+  ]
+  try:
+   result=subprocess.run(command,capture_output=True,text=True,timeout=900,check=False)
+  except subprocess.TimeoutExpired:
+   errors.append(label+": превышен лимит загрузки 15 минут")
+   continue
+  if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
+   size=candidate.stat().st_size
+   if size<=500*1024*1024:
+    candidate.replace(destination)
+    print(f"YouTube import downloaded {label}: {size} bytes",flush=True)
+    return destination
+   errors.append(label+": фактический размер превышает 500 МБ")
+   candidate.unlink(missing_ok=True)
+  else:
+   detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-900:]
+   errors.append(label+": "+detail)
+  candidate.unlink(missing_ok=True)
+ raise RuntimeError("Не удалось получить видео в пределах облачного лимита 500 МБ. Проверены варианты 480p, 360p и минимальное качество. "+ " | ".join(errors)[-1200:])
 
 def run_youtube_import(job_id,youtube_url):
  try:
