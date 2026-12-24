@@ -66,10 +66,13 @@ jobs:
           url = sys.argv[1].splitlines()[0].strip()
           print("STREAM_HOST", urlparse(url).hostname, "SCHEME", urlparse(url).scheme)
           try:
-              response = requests.head(url, allow_redirects=True, timeout=15, headers={"User-Agent":"ClipMasterProbe/1.0"})
-              print("STREAM_HEAD", response.status_code, "CONTENT_TYPE", response.headers.get("Content-Type"), "CONTENT_LENGTH", response.headers.get("Content-Length"))
+              headers = {"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36", "Referer":"https://vk.com/", "Range":"bytes=0-1023"}
+              response = requests.get(url, allow_redirects=True, timeout=15, headers=headers, stream=True)
+              first = next(response.iter_content(1024), b"")
+              print("STREAM_GET", response.status_code, "CONTENT_TYPE", response.headers.get("Content-Type"), "CONTENT_LENGTH", response.headers.get("Content-Length"), "CONTENT_RANGE", response.headers.get("Content-Range"), "FIRST_BYTES", len(first))
+              response.close()
           except Exception as error:
-              print("STREAM_HEAD_ERROR", str(error)[:250])
+              print("STREAM_GET_ERROR", str(error)[:250])
           PY
             else
               tail -n 8 /tmp/vk-ytdlp-error.txt
