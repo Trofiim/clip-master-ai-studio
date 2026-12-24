@@ -210,11 +210,22 @@ def fetch_authorized_video(raw,dest):
    if total<1024: raise RuntimeError("Полученный файл слишком мал или пуст.")
    return
  raise RuntimeError("Не удалось получить видеофайл.")
+def wait_for_pot_provider(timeout_seconds=90):
+ deadline=__import__("time").monotonic()+timeout_seconds
+ while __import__("time").monotonic()<deadline:
+  try:
+   with socket.create_connection(("127.0.0.1",4416),timeout=2):
+    return
+  except OSError:
+   __import__("time").sleep(2)
+ raise RuntimeError("BgUtils PO-token provider не запустился за 90 секунд.")
+
 def download_youtube_video(youtube_url,destination):
  parsed=urlparse(youtube_url)
  host=(parsed.hostname or "").lower()
  if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
   raise RuntimeError("Некорректная ссылка YouTube.")
+ wait_for_pot_provider()
  # Long source videos can exceed Supabase's total per-job upload budget at 720p/1080p.
  # Try progressively smaller single-file formats, checking the actual file size each time.
  variants=[
