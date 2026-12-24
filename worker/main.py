@@ -326,7 +326,7 @@ def run_render(job_id):
     start=max(0,float(clip["start_seconds"]));duration=float(clip["end_seconds"])-start
     if duration<=0 or duration>240:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
     out=root/(clip["id"]+".mp4")
-    # Burn in available YouTube caption segments, synchronized to this clip.
+    # Compact, accentuated captions: two lines maximum, lower safe area, no full-width panel.
     caption_segments=(job.get("metadata") or {}).get("captionSegments") or []
     selected=[]
     for segment in caption_segments:
@@ -340,18 +340,59 @@ def run_render(job_id):
       continue
     vf=video_filter(job.get("aspect_ratio","9:16"))
     if selected:
-     subtitle_file=root/(clip["id"]+".srt")
-     def srt_time(value):
-      millis=max(0,int(round(value*1000)))
-      hours,millis=divmod(millis,3600000)
-      minutes,millis=divmod(millis,60000)
-      seconds,millis=divmod(millis,1000)
-      return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+     import re,textwrap
+     subtitle_file=root/(clip["id"]+".ass")
+     def ass_time(value):
+      centis=max(0,int(round(value*100)))
+      hours,centis=divmod(centis,360000)
+      minutes,centis=divmod(centis,6000)
+      seconds,centis=divmod(centis,100)
+      return f"{hours}:{minutes:02d}:{seconds:02d}.{centis:02d}"
+     def ass_escape(value):
+      return str(value).replace("\\\\","\\\\\\\\").replace("{","\\\\{").replace("}","\\\\}").replace("\\n"," ")
+     accent_terms=("Audi TT","Volkswagen","Porsche","Chery","Changan","Exeed","Zeekr","Geely","Skoda","Golf","Jetta","Octavia","Made in Japan","Made in Germany","Made in China","ESP")
+     def accent_caption(value):
+      escaped=ass_escape(value)
+      match=None
+      for term in sorted(accent_terms,key=len,reverse=True):
+       found=re.search(re.escape(term),escaped,re.IGNORECASE)
+       if found:
+        match=found
+        break
+      if match:
+       return escaped[:match.start()]+"{\\\\c&H0057C8FF&\\\\b1}"+escaped[match.start():match.end()]+"{\\\\rDefault}"+escaped[match.end():]
+      words=list(re.finditer(r"(?<![\\w])[^\\W\\d_]{5,}(?![\\w])",escaped,re.UNICODE))
+      if words:
+       found=words[0]
+       return escaped[:found.start()]+"{\\\\c&H0057C8FF&\\\\b1}"+escaped[found.start():found.end()]+"{\\\\rDefault}"+escaped[found.end():]
+      return escaped
+     def compact_lines(value):
+      words=value.split()
+      lines=[]
+      current=""
+      for word in words:
+       candidate=(current+" "+word).strip()
+       if len(candidate)<=34 or not current:
+        current=candidate
+       else:
+        lines.append(current)
+        current=word
+      if current: lines.append(current)
+      if len(lines)>2:
+       midpoint=(len(words)+1)//2
+       lines=[" ".join(words[:midpoint])," ".join(words[midpoint:])]
+      return "\\\\N".join(lines[:2])
      with open(subtitle_file,"w",encoding="utf-8") as subs:
-      for number,(sub_start,sub_end,sub_text) in enumerate(selected,1):
-       safe_text=sub_text.replace("-->","→")
-       subs.write(f"{number}\n{srt_time(sub_start)} --> {srt_time(sub_end)}\n{safe_text}\n\n")
-     vf += f",subtitles=filename='{subtitle_file.as_posix()}':force_style='FontName=DejaVu Sans,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=110'"
+      subs.write("[Script Info]\\nScriptType: v4.00+\\nPlayResX: 720\\nPlayResY: 1280\\nWrapStyle: 2\\nScaledBorderAndShadow: yes\\n\\n")
+      subs.write("[V4+ Styles]\\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\\n")
+      subs.write("Style: Default,DejaVu Sans,17,&H00FFFFFF,&H000000FF,&H99000000,&H00000000,-1,0,0,0,100,100,0,0,1,1.2,0.8,2,48,48,185,1\\n\\n")
+      subs.write("[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\n")
+      for sub_start,sub_end,sub_text in selected:
+       if sub_end<=sub_start: continue
+       display=compact_lines(sub_text)
+       display=accent_caption(display)
+       subs.write(f"Dialogue: 0,{ass_time(sub_start)},{ass_time(sub_end)},Default,,0,0,0,,{display}\\n")
+     vf += f",ass=filename='{subtitle_file.as_posix()}'"
     cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start),"-i",str(source),"-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=900)
     if result.returncode or not out.exists() or out.stat().st_size==0:patch(f"clips?id=eq.{clip['id']}",{"status":"failed"});continue
