@@ -472,10 +472,14 @@ async function fetchPipedTranscript(videoId: string): Promise<TranscriptResult> 
         const proxyHost = (() => {
           try { return new URL(payload.proxyUrl || base).hostname; } catch { return new URL(base).hostname; }
         })();
-        const root = pipedDomainRoot(new URL(base).hostname);
+        const apiHost = new URL(base).hostname;
+        const root = pipedDomainRoot(apiHost);
+        if (!(proxyHost === apiHost || proxyHost.endsWith('.' + root))) {
+          throw new Error('Piped вернул неожиданный домен прокси');
+        }
         const captionUrl = new URL(selected.url, payload.proxyUrl || base);
         if (captionUrl.protocol !== 'https:' ||
-            !(captionUrl.hostname === proxyHost || captionUrl.hostname === new URL(base).hostname || captionUrl.hostname.endsWith('.' + root))) {
+            !(captionUrl.hostname === proxyHost || captionUrl.hostname === apiHost || captionUrl.hostname.endsWith('.' + root))) {
           throw new Error('ссылка субтитров ведёт на неожиданный домен');
         }
         const captionResponse = await fetchWithTimeout(captionUrl.toString(), {
