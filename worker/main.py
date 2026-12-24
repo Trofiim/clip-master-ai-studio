@@ -364,7 +364,7 @@ def run_render(job_id):
       words=list(re.finditer(r"(?<![\\w])[^\\W\\d_]{5,}(?![\\w])",escaped,re.UNICODE))
       if words:
        found=words[0]
-       return escaped[:found.start()]+"{\\\\c&H0057C8FF&\\\\b1}"+escaped[found.start():found.end()]+"{\\\\rDefault}"+escaped[found.end():]
+       return escaped[:found.start()]+"{\\c&H0057C8FF&\\b1}"+escaped[found.start():found.end()]+"{\\rDefault}"+escaped[found.end():]
       return escaped
      def compact_lines(value):
       words=value.split()
@@ -381,7 +381,7 @@ def run_render(job_id):
       if len(lines)>2:
        midpoint=(len(words)+1)//2
        lines=[" ".join(words[:midpoint])," ".join(words[midpoint:])]
-      return "\\\\N".join(lines[:2])
+      return "\\N".join(lines[:2])
      with open(subtitle_file,"w",encoding="utf-8") as subs:
       subs.write("[Script Info]\\nScriptType: v4.00+\\nPlayResX: 720\\nPlayResY: 1280\\nWrapStyle: 2\\nScaledBorderAndShadow: yes\\n\\n")
       subs.write("[V4+ Styles]\\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\\n")
