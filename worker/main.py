@@ -421,6 +421,47 @@ ALTERNATE_SOURCE_MAP={
  "tuX32THwZ9Q":"https://vk.com/video-244340293_456239017",
 }
 
+def resolve_vk_stream_url(alternate_url):
+ parsed=safe_public_url(alternate_url)
+ host=(parsed.hostname or "").lower()
+ if not (host=="vk.com" or host.endswith(".vk.com") or host=="vkvideo.ru" or host.endswith(".vkvideo.ru") or host=="smotri-tut.ru" or host.endswith(".smotri-tut.ru")):
+  raise RuntimeError("Резервная ссылка ведёт не на разрешённый видеохостинг.")
+ errors=[]
+ for format_id in ("url480","url360"):
+  command=["yt-dlp","--no-warnings","--no-playlist","--no-progress","-f",format_id,"--get-url",alternate_url]
+  try:
+   result=run_bounded_command(command,60)
+  except subprocess.TimeoutExpired:
+   errors.append(format_id+": превышен лимит получения ссылки")
+   continue
+  if result.returncode!=0:
+   errors.append(format_id+": "+(result.stderr or result.stdout or "yt-dlp не вернул ссылку")[-500:])
+   continue
+  stream_url=next((line.strip() for line in result.stdout.splitlines() if line.strip().startswith("https://")),None)
+  if not stream_url:
+   errors.append(format_id+": прямая ссылка отсутствует")
+   continue
+  try:
+   stream_parsed=safe_public_url(stream_url)
+   stream_host=(stream_parsed.hostname or "").lower()
+   if not stream_host.endswith(".okcdn.ru"):
+    raise RuntimeError("Неожиданный CDN-хост VK.")
+   headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Range":"bytes=0-1023"}
+   with requests.get(stream_url,headers=headers_vk,stream=True,timeout=(15,30)) as response:
+    if response.status_code not in (200,206):
+     raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code))
+    content_type=response.headers.get("Content-Type","").lower()
+    if content_type and not ("video/mp4" in content_type or "octet-stream" in content_type):
+     raise RuntimeError("CDN VK вернул неподдерживаемый Content-Type: "+content_type)
+    first=next(response.iter_content(1024),b"")
+    if len(first)<128:
+     raise RuntimeError("CDN VK вернул пустой поток.")
+    print(f"VK direct stream ready: {format_id}, host={stream_host}, range={response.headers.get('Content-Range')}",flush=True)
+   return stream_url
+  except Exception as exc:
+   errors.append(format_id+": "+str(exc)[:300])
+ raise RuntimeError("Не удалось получить прямой поток VK. "+" | ".join(errors)[-900:])
+
 def download_alternate_video(alternate_url,destination):
  parsed=safe_public_url(alternate_url)
  host=(parsed.hostname or "").lower()
@@ -466,6 +507,21 @@ def run_youtube_import(job_id,youtube_url):
   user_id=job["user_id"]
   metadata=job.get("metadata") or {}
   if not isinstance(metadata,dict): metadata={}
+  storage_path=job.get("source_storage_path")
+  if not storage_path:
+   parsed_youtube=urlparse(youtube_url)
+   query_youtube=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed_youtube.query)
+   video_id=(query_youtube.get("v") or [parsed_youtube.path.rstrip("/").split("/")[-1]])[0]
+   alternate_url=metadata.get("_worker_alt_source_url") or ALTERNATE_SOURCE_MAP.get(str(video_id))
+   if alternate_url:
+    stream_url=metadata.get("_worker_vk_stream_url") or resolve_vk_stream_url(str(alternate_url))
+    metadata["_worker_vk_stream_url"]=stream_url
+    metadata["_worker_source_method"]="vk_range_stream"
+    metadata.pop("_worker_hls_url",None)
+    metadata.pop("_worker_youtube_url",None)
+    patch(f"video_jobs?id=eq.{job_id}",{"status":"processing","metadata":metadata,"error_message":None})
+    run_render(job_id)
+    return
   hls_url=metadata.get("_worker_hls_url")
   if hls_url:
    parsed_hls=safe_public_url(str(hls_url))
@@ -477,7 +533,6 @@ def run_youtube_import(job_id,youtube_url):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"processing","metadata":metadata,"error_message":None})
    run_render(job_id)
    return
-  storage_path=job.get("source_storage_path")
   # Primary path: self-hosted yt-dlp + EJS + BgUtils PO-token provider.
   # Tunelio remains an optional fallback only when explicitly configured.
   if not storage_path:
@@ -631,19 +686,26 @@ def run_render(job_id):
   metadata=job.get("metadata") or {}
   if not isinstance(metadata,dict): metadata={}
   hls_url=metadata.get("_worker_hls_url")
-  if hls_url:
+  vk_stream_url=metadata.get("_worker_vk_stream_url")
+  if vk_stream_url:
+   parsed_vk=safe_public_url(str(vk_stream_url))
+   vk_host=(parsed_vk.hostname or "").lower()
+   if not vk_host.endswith(".okcdn.ru"):
+    raise RuntimeError("Недопустимый CDN-хост прямого потока VK.")
+  elif hls_url:
    parsed_hls=safe_public_url(str(hls_url))
    hls_host=(parsed_hls.hostname or "").lower()
    if hls_host!="yt.chocolatemoo53.com" and not hls_host.endswith(".googlevideo.com"):
     raise RuntimeError("Недопустимый хост прямого видеопотока.")
-  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or hls_url):
+  direct_stream=vk_stream_url or hls_url
+  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or direct_stream):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
   clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds&order=clip_index.asc")
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
    root=Path(tmp);source=root/"source.mp4"
-   if hls_url:
+   if direct_stream:
     source=None
    elif drive_id:
     downloaded=gdown.download(id=drive_id,output=str(source),quiet=True,fuzzy=True)
@@ -730,7 +792,9 @@ def run_render(job_id):
        subs.write(f"Dialogue: 0,{ass_time(sub_start)},{ass_time(sub_end)},Default,,0,0,0,,{display}\n")
      vf += f",ass=filename='{subtitle_file.as_posix()}'"
     cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start)]
-    if hls_url:
+    if vk_stream_url:
+     cmd += ["-user_agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","-referer","https://vk.com/","-rw_timeout","30000000","-i",str(vk_stream_url)]
+    elif hls_url:
      cmd += ["-user_agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","-referer","https://www.youtube.com/","-rw_timeout","30000000","-i",str(hls_url)]
     else:
      cmd += ["-i",str(source)]
