@@ -130,9 +130,23 @@ jobs:
               "video_id": video_id,
               "title": data.get("title"),
               "duration_seconds": data.get("lengthSeconds"),
+              "description": data.get("description"),
               "language": selected.get("language_code"),
               "caption_label": selected.get("label"),
               "source": base,
+              "adaptive_formats": [
+                  {
+                      "type": item.get("type"),
+                      "quality_label": item.get("qualityLabel"),
+                      "resolution": item.get("resolution"),
+                      "bitrate": item.get("bitrate"),
+                      "audio_quality": item.get("audioQuality"),
+                      "url": item.get("url"),
+                  }
+                  for item in (data.get("adaptiveFormats") or [])
+              ],
+              "dash_url": data.get("dashUrl"),
+              "hls_url": data.get("hlsUrl"),
               "segments": segments,
               "transcript_text": " ".join(item["text"] for item in segments),
           }
