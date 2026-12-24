@@ -8,6 +8,9 @@ on:
       - ".github/workflows/youtube-network-probe.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -19,7 +22,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install yt-dlp and BgUtils
+      - name: Install yt-dlp
         shell: bash
         run: |
           python -m pip install --upgrade "yt-dlp[default]"
@@ -166,6 +169,140 @@ jobs:
             transcript.json
             transcript.vtt
           retention-days: 1
+
+      - name: Build temporary clip selection payload
+        shell: bash
+        run: |
+          python - <<'PY'
+          import html, json, re
+          from pathlib import Path
+
+          timestamp_re = re.compile(r"^((?:\\d{2,}:)?\\d{2}:\\d{2}[.,]\\d{3})\\s+-->\\s+((?:\\d{2,}:)?\\d{2}:\\d{2}[.,]\\d{3})")
+          def to_seconds(value):
+              parts = [float(part.replace(",", ".")) for part in value.split(":")]
+              total = 0.0
+              for part in parts:
+                  total = total * 60 + part
+              return total
+
+          lines = Path("transcript.vtt").read_text(encoding="utf-8").replace("\\r", "").split("\\n")
+          raw, current = [], None
+          for line in lines:
+              match = timestamp_re.match(line)
+              if match:
+                  if current:
+                      text = " ".join(current["lines"])
+                      text = re.sub(r"<\\d{2}:\\d{2}:\\d{2}\\.\\d{3}>", " ", text)
+                      text = re.sub(r"</?c[^>]*>", " ", text)
+                      text = re.sub(r"<[^>]+>", " ", text)
+                      text = re.sub(r"\\s+", " ", html.unescape(text)).strip()
+                      if current["end"] - current["start"] >= 0.08 and text:
+                          raw.append({"start": current["start"], "end": current["end"], "text": text})
+                  current = {"start": to_seconds(match.group(1)), "end": to_seconds(match.group(2)), "lines": []}
+              elif current and line.strip() and not line.startswith(("WEBVTT", "Kind:", "Language:", "NOTE", "STYLE", "REGION")):
+                  current["lines"].append(line.strip())
+          if current:
+              text = " ".join(current["lines"])
+              text = re.sub(r"<\\d{2}:\\d{2}:\\d{2}\\.\\d{3}>", " ", text)
+              text = re.sub(r"</?c[^>]*>", " ", text)
+              text = re.sub(r"<[^>]+>", " ", text)
+              text = re.sub(r"\\s+", " ", html.unescape(text)).strip()
+              if current["end"] - current["start"] >= 0.08 and text:
+                  raw.append({"start": current["start"], "end": current["end"], "text": text})
+
+          def normalized(word):
+              return re.sub(r"^[^\\wА-Яа-яЁё]+|[^\\wА-Яа-яЁё]+$", "", word, flags=re.UNICODE).lower()
+
+          clean, history, previous_end = [], [], None
+          for cue in raw:
+              if previous_end is None or cue["start"] - previous_end > 1.5:
+                  history = []
+              tokens = [(normalized(match.group()), match.end()) for match in re.finditer(r"\\S+", cue["text"]) if normalized(match.group())]
+              words = [item[0] for item in tokens]
+              overlap = 0
+              for size in range(min(30, len(history), len(words)), 1, -1):
+                  if history[-size:] == words[:size]:
+                      overlap = size
+                      break
+              text = cue["text"]
+              if overlap:
+                  text = text[tokens[overlap - 1][1]:].lstrip(" ,.;:!?—-")
+              if text.strip():
+                  clean.append({"start": cue["start"], "end": cue["end"], "text": text.strip()})
+                  history.extend(normalized(match.group()) for match in re.finditer(r"\\S+", text) if normalized(match.group()))
+                  history = history[-80:]
+              previous_end = cue["end"]
+
+          specs = [
+              {"clip_index": 1, "title": "Из-за чего Волков конфликтует с Павловичем", "hook": "Волков рассказал, как помогал Павловичу, а после боя услышал от него оскорбление.", "reason": "Личный конфликт двух известных тяжеловесов, прямой рассказ и сильная эмоциональная развязка.", "start_seconds": 3124.34, "end_seconds": 3223.44},
+              {"clip_index": 2, "title": "Сколько на самом деле зарабатывает боец UFC", "hook": "У бойца нет ежемесячной зарплаты — только выплаты за поединки.", "reason": "Конкретные суммы, финансовая сторона UFC и доля команды создают высокий интерес.", "start_seconds": 2122.75, "end_seconds": 2242.45},
+              {"clip_index": 3, "title": "Волков о депрессии: почему важно обратиться за помощью", "hook": "Депрессия лечится, но людям бывает трудно признать, что нужна помощь.", "reason": "Откровенный и полезный фрагмент с акцентом на лечение и обращение к специалисту.", "start_seconds": 8314.28, "end_seconds": 8395.61},
+              {"clip_index": 4, "title": "Как Волков пробрался к микрофону Даны Уайта", "hook": "UFC не разрешил ему задать вопрос — он всё равно добрался до микрофона.", "reason": "Забавная личная история с понятным началом, препятствием и развязкой.", "start_seconds": 7322.61, "end_seconds": 7380.0},
+              {"clip_index": 5, "title": "Поражение — это не конец карьеры", "hook": "Боец определяется не победами, а тем, как он возвращается после поражения.", "reason": "Сильная универсальная мысль о стойкости и умении двигаться дальше.", "start_seconds": 989.74, "end_seconds": 1045.59},
+              {"clip_index": 6, "title": "Что чувствует боец перед выходом в октагон", "hook": "Даже уверенный в победе боец испытывает напряжение перед боем.", "reason": "Закулисная психология единоборств и понятное объяснение реакции fight-or-flight.", "start_seconds": 378.83, "end_seconds": 430.0},
+          ]
+
+          def clean_text(value):
+              value = re.sub(r">>", "", value)
+              value = re.sub(r"\\[(?:смех|музыка|фыркает|аплодисменты)[^\\]]*\\]", "", value, flags=re.I)
+              return re.sub(r"\\s+", " ", value).strip()
+
+          def captions_for_range(start, end):
+              cues = []
+              for item in clean:
+                  if item["end"] <= start or item["start"] >= end:
+                      continue
+                  text = clean_text(item["text"])
+                  if not text:
+                      continue
+                  cue_start, cue_end = max(start, item["start"]), min(end, item["end"])
+                  if cue_end - cue_start < 0.18 and len(text.split()) <= 2:
+                      continue
+                  cues.append({"start": cue_start, "end": cue_end, "text": text})
+              cues.sort(key=lambda item: item["start"])
+              merged = []
+              for cue in cues:
+                  if not merged:
+                      merged.append(cue.copy())
+                      continue
+                  previous = merged[-1]
+                  combined = (previous["text"] + " " + cue["text"]).strip()
+                  if cue["start"] - previous["end"] <= 0.35 and len(combined) <= 68 and cue["end"] - previous["start"] <= 3.2:
+                      previous["end"] = max(previous["end"], cue["end"])
+                      previous["text"] = combined
+                  else:
+                      merged.append(cue.copy())
+              output = []
+              for index, item in enumerate(merged):
+                  finish = item["end"]
+                  if index + 1 < len(merged) and finish > merged[index + 1]["start"]:
+                      finish = max(item["start"] + 0.15, merged[index + 1]["start"])
+                  if finish - item["start"] >= 0.25:
+                      output.append({"text": item["text"][:68], "start_seconds": round(item["start"], 3), "duration_seconds": round(finish - item["start"], 3)})
+              return output
+
+          for item in specs:
+              item["duration_seconds"] = round(item["end_seconds"] - item["start_seconds"], 3)
+              item["aspect_ratio"] = "9:16"
+              item["status"] = "planned"
+
+          payload = {
+              "video_id": "tuX32THwZ9Q",
+              "source_url": "https://www.youtube.com/watch?v=tuX32THwZ9Q",
+              "alternate_source_url": "https://vk.com/video-244340293_456239017",
+              "clips": specs,
+              "captionSegments": [segment for item in specs for segment in captions_for_range(item["start_seconds"], item["end_seconds"])],
+          }
+          Path("tmp").mkdir(exist_ok=True)
+          Path("tmp/clipmaster-clip-selection.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+          print("CLIP_SELECTION_PAYLOAD", len(payload["clips"]), "clips", len(payload["captionSegments"]), "caption segments")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tmp/clipmaster-clip-selection.json
+          git commit -m "Add temporary clip selection payload"
+          git push origin HEAD:feature/niche-trend-control
 
       - name: Probe public Piped and Invidious mirrors
         shell: bash
