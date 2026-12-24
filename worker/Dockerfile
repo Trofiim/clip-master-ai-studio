@@ -7,4 +7,4 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 ENV PORT=10000
-CMD ["sh","-c","cd /opt/bgutil-ytdlp-pot-provider/server/node_modules && deno run --allow-env --allow-net --allow-ffi=. --allow-read=. ../src/main.ts -H 127.0.0.1 -p 4416 >/tmp/bgutil-provider.log 2>&1 & exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-10000}"]
+CMD ["sh","-c","(cd /opt/bgutil-ytdlp-pot-provider/server/node_modules && deno run --allow-env --allow-net --allow-ffi=. --allow-read=. ../src/main.ts -H 127.0.0.1 -p 4416) & sleep 4; python -c 'import socket; s=socket.socket(); s.settimeout(2); s.connect((\"127.0.0.1\",4416)); print(\"BGUTIL_PROVIDER_LISTENING\",flush=True)' || echo BGUTIL_PROVIDER_NOT_REACHABLE; exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-10000}"]
