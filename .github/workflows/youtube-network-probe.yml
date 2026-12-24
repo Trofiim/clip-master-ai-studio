@@ -67,6 +67,80 @@ jobs:
             fi
           done
 
+      - name: Export public Invidious captions
+        shell: bash
+        run: |
+          python - <<'PY'
+          import html, json, re, requests
+          from pathlib import Path
+          video_id = "tuX32THwZ9Q"
+          base = "https://yt.chocolatemoo53.com"
+          response = requests.get(base + "/api/v1/videos/" + video_id, params={"region":"AT"}, timeout=20)
+          response.raise_for_status()
+          data = response.json()
+          captions = data.get("captions") or []
+          captions.sort(key=lambda item: (0 if str(item.get("language_code","")).lower().startswith("ru") else 1, 0 if "auto" not in str(item.get("label","")).lower() else 1))
+          if not captions:
+              raise SystemExit("No public captions returned by Invidious")
+          selected = captions[0]
+          caption_url = requests.compat.urljoin(base, selected["url"])
+          vtt_response = requests.get(caption_url, timeout=30, headers={"User-Agent":"ClipMasterTranscript/1.0"})
+          vtt_response.raise_for_status()
+          vtt = vtt_response.text
+          Path("transcript.vtt").write_text(vtt, encoding="utf-8")
+          timestamp = re.compile(r"^((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})")
+          def seconds(value):
+              parts = [float(part.replace(",", ".")) for part in value.split(":")]
+              total = 0.0
+              for part in parts:
+                  total = total * 60 + part
+              return total
+          segments, start, end, text_lines = [], None, None, []
+          def flush():
+              if start is None or end is None or end <= start:
+                  return
+              text = html.unescape(re.sub(r"<[^>]+>", "", " ".join(text_lines))).replace("\u200b", " ").strip()
+              text = re.sub(r"\s+", " ", text)
+              if text:
+                  segments.append({"text": text, "start_seconds": round(start, 3), "duration_seconds": round(end-start, 3)})
+          for line in vtt.replace("\r","").split("\n"):
+              match = timestamp.match(line)
+              if match:
+                  flush()
+                  start, end = seconds(match.group(1)), seconds(match.group(2))
+                  text_lines = []
+              elif start is not None and line.strip() and not line.startswith(("WEBVTT","NOTE","STYLE","REGION")):
+                  text_lines.append(line.strip())
+              elif not line.strip() and start is not None:
+                  flush()
+                  start, end, text_lines = None, None, []
+          flush()
+          if not segments:
+              raise SystemExit("Invidious VTT contained no parseable caption segments")
+          payload = {
+              "video_id": video_id,
+              "title": data.get("title"),
+              "duration_seconds": data.get("lengthSeconds"),
+              "language": selected.get("language_code"),
+              "caption_label": selected.get("label"),
+              "source": base,
+              "segments": segments,
+              "transcript_text": " ".join(item["text"] for item in segments),
+          }
+          Path("transcript.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+          print("TRANSCRIPT_EXPORTED", len(segments), "segments", "duration", data.get("lengthSeconds"), "language", selected.get("language_code"))
+          print("FIRST_SEGMENTS", json.dumps(segments[:5], ensure_ascii=False))
+          print("LAST_SEGMENTS", json.dumps(segments[-3:], ensure_ascii=False))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipmaster-transcript
+          path: |
+            transcript.json
+            transcript.vtt
+          retention-days: 1
+
       - name: Probe public Piped and Invidious mirrors
         shell: bash
         run: |
