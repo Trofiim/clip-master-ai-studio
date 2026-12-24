@@ -21,6 +21,58 @@ def headers(extra=None):
  return h
 def get(path):
  r=requests.get(f"{SUPABASE_URL}/rest/v1/{path}",headers=headers(),timeout=30);r.raise_for_status();return r.json()
+def create_storage_signed_url(path,expires_in=86400):
+ # Create a short-lived URL for Metricool to fetch a private MP4 directly from Storage.
+ from urllib.parse import quote
+ encoded_path=quote(path,safe="/")
+ response=requests.post(
+  f"{SUPABASE_URL}/storage/v1/object/sign/{BUCKET}/{encoded_path}",
+  headers=headers({"Content-Type":"application/json"}),
+  json={"expiresIn":expires_in},
+  timeout=30
+ )
+ response.raise_for_status()
+ payload=response.json()
+ signed=payload.get("signedURL") or payload.get("signedUrl")
+ if not signed: raise RuntimeError("Supabase не вернул подписанную ссылку на клип.")
+ if signed.startswith("http://") or signed.startswith("https://"): return signed
+ if not signed.startswith("/"): signed="/"+signed
+ if signed.startswith("/storage/v1/"): return SUPABASE_URL+signed
+ return SUPABASE_URL+"/storage/v1"+signed
+def process_metricool_export_requests():
+ # Only jobs explicitly queued by an authenticated owner/admin are processed.
+ jobs=get("video_jobs?metadata->>_metricool_export_requested=eq.true&select=id,user_id,status,metadata&order=created_at.asc&limit=5")
+ for job in jobs:
+  job_id=job.get("id"); user_id=job.get("user_id")
+  if not job_id or not user_id: continue
+  metadata=job.get("metadata") or {}
+  if not isinstance(metadata,dict): metadata={}
+  try:
+   clips=get(f"clips?job_id=eq.{job_id}&user_id=eq.{user_id}&select=id,clip_index,title,storage_path,status&order=clip_index.asc")
+   if not clips or any(c.get("status")!="ready" or not c.get("storage_path") for c in clips):
+    raise RuntimeError("Не все клипы задания готовы в Storage.")
+   exports=[]
+   for clip in clips:
+    path=str(clip["storage_path"])
+    if not path.startswith(str(user_id)+"/") or not path.lower().endswith(".mp4"):
+     raise RuntimeError("Обнаружен недопустимый путь клипа.")
+    exports.append({
+     "clip_id":clip["id"],
+     "clip_index":clip.get("clip_index"),
+     "title":clip.get("title") or "Клип",
+     "media_url":create_storage_signed_url(path,86400)
+    })
+   metadata["_metricool_export_requested"]=False
+   metadata["_metricool_export_urls"]=exports
+   metadata["_metricool_export_created_at"]=__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+   metadata.pop("_metricool_export_error",None)
+   patch(f"video_jobs?id=eq.{job_id}",{"metadata":metadata})
+  except Exception as exc:
+   attempts=int(metadata.get("_metricool_export_attempts") or 0)+1
+   metadata["_metricool_export_attempts"]=attempts
+   metadata["_metricool_export_error"]=str(exc)[:400]
+   if attempts>=5: metadata["_metricool_export_requested"]=False
+   patch(f"video_jobs?id=eq.{job_id}",{"metadata":metadata})
 def patch(path,payload):
  r=requests.patch(f"{SUPABASE_URL}/rest/v1/{path}",headers=headers({"Content-Type":"application/json","Prefer":"return=minimal"}),json=payload,timeout=30);r.raise_for_status()
 def download(path,dest):
