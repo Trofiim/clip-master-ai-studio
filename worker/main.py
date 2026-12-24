@@ -462,6 +462,38 @@ def resolve_vk_stream_url(alternate_url):
    errors.append(format_id+": "+str(exc)[:300])
  raise RuntimeError("Не удалось получить прямой поток VK. "+" | ".join(errors)[-900:])
 
+def download_vk_direct(stream_url,destination,max_bytes=850*1024*1024):
+ parsed=safe_public_url(stream_url)
+ host=(parsed.hostname or "").lower()
+ if not host.endswith(".okcdn.ru"):
+  raise RuntimeError("Недопустимый CDN-хост VK.")
+ headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Accept-Encoding":"identity"}
+ total=0
+ with requests.get(stream_url,headers=headers_vk,stream=True,timeout=(15,90)) as response:
+  if response.status_code not in (200,206):
+   raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code))
+  content_type=response.headers.get("Content-Type","").lower()
+  if content_type and not ("video/mp4" in content_type or "octet-stream" in content_type):
+   raise RuntimeError("CDN VK вернул неподдерживаемый Content-Type: "+content_type)
+  expected=int(response.headers.get("Content-Length") or 0)
+  if expected>max_bytes:
+   raise RuntimeError("Исходный файл VK превышает безопасный лимит 850 МБ.")
+  with open(destination,"wb") as output:
+   for block in response.iter_content(4*1024*1024):
+    if not block: continue
+    total+=len(block)
+    if total>max_bytes:
+     raise RuntimeError("Загрузка VK превысила безопасный лимит 850 МБ.")
+    output.write(block)
+    if total%(50*1024*1024)<4*1024*1024:
+     print(f"VK source download: {total//(1024*1024)} MiB",flush=True)
+ if total<1024:
+  raise RuntimeError("CDN VK вернул пустой файл.")
+ if expected and total!=expected:
+  raise RuntimeError(f"Размер загрузки VK не совпадает: получено {total}, ожидалось {expected}.")
+ print(f"VK source downloaded: {total//(1024*1024)} MiB",flush=True)
+ return destination
+
 def download_alternate_video(alternate_url,destination):
  parsed=safe_public_url(alternate_url)
  host=(parsed.hostname or "").lower()
@@ -515,12 +547,15 @@ def run_youtube_import(job_id,youtube_url):
    alternate_url=metadata.get("_worker_alt_source_url") or ALTERNATE_SOURCE_MAP.get(str(video_id))
    if alternate_url:
     stream_url=metadata.get("_worker_vk_stream_url") or resolve_vk_stream_url(str(alternate_url))
-    metadata["_worker_vk_stream_url"]=stream_url
-    metadata["_worker_source_method"]="vk_range_stream"
+    metadata["_worker_source_method"]="vk_local_download"
+    metadata.pop("_worker_vk_stream_url",None)
     metadata.pop("_worker_hls_url",None)
     metadata.pop("_worker_youtube_url",None)
     patch(f"video_jobs?id=eq.{job_id}",{"status":"processing","metadata":metadata,"error_message":None})
-    run_render(job_id)
+    with tempfile.TemporaryDirectory(prefix="clipmaster-vk-source-") as tmp:
+     source=Path(tmp)/"source-video.mp4"
+     download_vk_direct(stream_url,source)
+     run_render(job_id,source_override=str(source))
     return
   hls_url=metadata.get("_worker_hls_url")
   if hls_url:
@@ -678,7 +713,7 @@ def validate_rendered_mp4(path,expected_duration,ratio):
  except Exception as exc:
   return "Проверка MP4 завершилась ошибкой: "+str(exc)[:400]
 
-def run_render(job_id):
+def run_render(job_id,source_override=None):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
   if not jobs:return
@@ -698,14 +733,20 @@ def run_render(job_id):
    if hls_host!="yt.chocolatemoo53.com" and not hls_host.endswith(".googlevideo.com"):
     raise RuntimeError("Недопустимый хост прямого видеопотока.")
   direct_stream=vk_stream_url or hls_url
-  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or direct_stream):
+  if source_override:
+   direct_stream=None
+  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or direct_stream or source_override):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
   clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds&order=clip_index.asc")
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
    root=Path(tmp);source=root/"source.mp4"
-   if direct_stream:
+   if source_override:
+    source=Path(source_override)
+    if not source.exists() or source.stat().st_size<1024:
+     raise RuntimeError("Локальный исходник VK не найден или пуст.")
+   elif direct_stream:
     source=None
    elif drive_id:
     downloaded=gdown.download(id=drive_id,output=str(source),quiet=True,fuzzy=True)
