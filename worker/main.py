@@ -227,7 +227,8 @@ def download_youtube_video(youtube_url,destination):
   raise RuntimeError("Некорректная ссылка YouTube.")
  wait_for_pot_provider()
  # Long source videos can exceed Supabase's total per-job upload budget at 720p/1080p.
- # Try progressively smaller single-file formats, checking the actual file size each time.
+ # Try progressively smaller single-file formats, but switch to public mirrors quickly
+ # when YouTube rejects the player response for this server IP.
  variants=[
   ("480p","best[height<=480][ext=mp4]/best[height<=480]/worst[ext=mp4]/worst"),
   ("360p","best[height<=360][ext=mp4]/best[height<=360]/worst[ext=mp4]/worst"),
@@ -235,10 +236,11 @@ def download_youtube_video(youtube_url,destination):
  ]
  errors=[]
  for label,format_selector in variants:
+  print(f"Starting yt-dlp YouTube import at {label}",flush=True)
   candidate=destination.with_name(destination.stem+"-"+label.replace(" ","-")+".mp4")
   command=[
    "yt-dlp","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
-   "--socket-timeout","30","--retries","3","--fragment-retries","3",
+   "--socket-timeout","15","--retries","2","--fragment-retries","2",
    "--max-filesize","490M","--merge-output-format","mp4",
    "-f",format_selector,
    "--extractor-args","youtube:player-client=mweb,tv,web_safari;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
@@ -246,10 +248,11 @@ def download_youtube_video(youtube_url,destination):
    "-o",str(candidate),youtube_url
   ]
   try:
-   result=subprocess.run(command,capture_output=True,text=True,timeout=900,check=False)
+   result=subprocess.run(command,capture_output=True,text=True,timeout=180,check=False)
   except subprocess.TimeoutExpired:
-   errors.append(label+": превышен лимит загрузки 15 минут")
-   continue
+   errors.append(label+": превышен лимит загрузки 3 минуты")
+   print("yt-dlp timed out at "+label,flush=True)
+   break
   if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
    size=candidate.stat().st_size
    if size<=500*1024*1024:
@@ -259,10 +262,13 @@ def download_youtube_video(youtube_url,destination):
    errors.append(label+": фактический размер превышает 500 МБ")
    candidate.unlink(missing_ok=True)
   else:
-   detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-900:]
+   detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-1200:]
    errors.append(label+": "+detail)
-  candidate.unlink(missing_ok=True)
- raise RuntimeError("Не удалось получить видео в пределах облачного лимита 500 МБ. Проверены варианты 480p, 360p и минимальное качество. "+ " | ".join(errors)[-1200:])
+   print(f"yt-dlp {label} failed: {detail[-700:]}",flush=True)
+   candidate.unlink(missing_ok=True)
+   if any(marker in detail.lower() for marker in ("failed to extract any player response","sign in to confirm","http error 403","video unavailable")):
+    break
+ raise RuntimeError("Не удалось получить видео через yt-dlp. Проверены подходящие варианты качества. "+" | ".join(errors)[-1200:])
 
 PIPED_API_INSTANCES=[
  "https://pipedapi.kavin.rocks",
