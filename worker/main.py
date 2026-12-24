@@ -642,7 +642,7 @@ _worker_lock=__import__("threading").Lock()
 def recover_pending_jobs():
  while True:
   try:
-   jobs=get("video_jobs?status=eq.processing&select=id,user_id,status,source_storage_path,source_drive_file_id,metadata&order=created_at.asc&limit=10")
+   jobs=get("video_jobs?status=eq.processing&select=id,user_id,status,source_url,source_storage_path,source_drive_file_id,metadata&order=created_at.asc&limit=10")
    for job in jobs:
     job_id=job.get("id")
     if not job_id: continue
@@ -658,10 +658,10 @@ def recover_pending_jobs():
       continue
      metadata["_worker_attempts"]=attempts+1
      patch(f"video_jobs?id=eq.{job_id}",{"metadata":metadata})
-     youtube_url=metadata.get("_worker_youtube_url")
+     youtube_url=metadata.get("_worker_youtube_url") or job.get("source_url") or ""
      if job.get("source_storage_path") or job.get("source_drive_file_id"):
       run_render(job_id)
-     elif youtube_url:
+     elif youtube_url or metadata.get("_worker_alt_source_url") or metadata.get("_worker_hls_url") or metadata.get("_worker_vk_stream_url"):
       run_youtube_import(job_id,youtube_url)
     except Exception as exc:
      try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
