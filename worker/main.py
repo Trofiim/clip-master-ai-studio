@@ -293,6 +293,7 @@ def recover_pending_jobs():
      except Exception: pass
     finally:
      with _worker_lock: _worker_active.discard(job_id)
+   process_metricool_export_requests()
   except Exception:
    pass
   __import__("time").sleep(10)
