@@ -343,10 +343,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
           HLS_URL=$(python -c 'import json; print(json.load(open("tmp/clipmaster-clip-selection.json"))["hls_url"])')
-          echo "Testing 10 seconds from Invidious HLS at 00:52:04"
-          ffmpeg -y -hide_banner -loglevel warning -protocol_whitelist "file,http,https,tcp,tls,crypto" \
+          echo "Testing 10 seconds from the start of Invidious HLS"
+          timeout 120s ffmpeg -y -hide_banner -loglevel warning -protocol_whitelist "file,http,https,tcp,tls,crypto" \
             -user_agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" \
-            -referer "https://www.youtube.com/" -ss 00:52:04 -i "$HLS_URL" -t 10 \
+            -referer "https://www.youtube.com/" -ss 00:00:00 -i "$HLS_URL" -t 10 \
             -c copy -movflags +faststart /tmp/invidious-sample.mp4
           if [ -f /tmp/invidious-sample.mp4 ]; then
             ls -lh /tmp/invidious-sample.mp4
