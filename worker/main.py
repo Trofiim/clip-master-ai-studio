@@ -246,7 +246,7 @@ def download_youtube_via_vercel(video_id,destination):
   with requests.get(f"{VERCEL_YOUTUBE_RELAY_URL}?videoId={video_id}&kind={kind}",headers=headers,stream=True,timeout=(15,60)) as response:
    if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} first range HTTP {response.status_code}: {response.text[:180]}")
    content_range=response.headers.get("Content-Range","")
-   match=re.fullmatch(r"bytes (\\d+)-(\\d+)/(\\d+)",content_range)
+   match=re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)",content_range)
    if not match or int(match.group(1))!=0: raise RuntimeError(f"Vercel relay {kind} returned invalid Content-Range.")
    total=int(match.group(3))
    if total<=0 or total>max_size: raise RuntimeError(f"YouTube {kind} stream size {total} exceeds the 2 GiB limit.")
