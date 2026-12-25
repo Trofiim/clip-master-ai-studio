@@ -114,7 +114,7 @@ export async function GET(request: Request) {
           const format = (p?.streamingData?.adaptiveFormats || []).find((f: any) => String(f.mimeType || '').startsWith(kind) && f.url && (kind !== 'video/mp4' || Number(f.height || 0) >= 720));
           if (!format?.url) return { kind, available: false };
           try {
-            const media = await fetch(format.url, { headers: { Range: 'bytes=0-1023' }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
+            const media = await fetch(format.url, { headers: { Range: 'bytes=0-33554431' }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
             await media.body?.cancel();
             return { kind, available: true, itag: format.itag, status: media.status, contentRange: media.headers.get('content-range'), contentLength: media.headers.get('content-length'), contentType: media.headers.get('content-type') };
           } catch (e: any) { return { kind, available: true, itag: format.itag, error: String(e?.message || e).slice(0, 160) }; }
