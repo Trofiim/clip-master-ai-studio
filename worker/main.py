@@ -1,4 +1,4 @@
-import os,tempfile,subprocess,json,socket,ipaddress,re
+import os,tempfile,subprocess,json,socket,ipaddress,re,signal
 from urllib.parse import urlparse
 from pathlib import Path
 import requests
@@ -239,49 +239,51 @@ def download_youtube_video(youtube_url,destination):
  if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
   raise RuntimeError("Некорректная ссылка YouTube.")
  wait_for_pot_provider()
- # Long source videos can exceed Supabase's total per-job upload budget at 720p/1080p.
- # Try progressively smaller single-file formats, but switch to public mirrors quickly
- # when YouTube rejects the player response for this server IP.
+ # YouTube increasingly rejects datacenter IPs. Try independent player clients
+ # rather than repeating the same player response with lower resolutions.
+ clients=("tv","tv_samsung","android_vr","ios","web_safari","mweb","default")
  variants=[
   ("480p","best[height<=480][ext=mp4]/best[height<=480]/worst[ext=mp4]/worst"),
   ("360p","best[height<=360][ext=mp4]/best[height<=360]/worst[ext=mp4]/worst"),
-  ("lowest available","worst[ext=mp4]/worst"),
  ]
  errors=[]
- for label,format_selector in variants:
-  print(f"Starting yt-dlp YouTube import at {label}",flush=True)
-  candidate=destination.with_name(destination.stem+"-"+label.replace(" ","-")+".mp4")
-  command=[
-   "yt-dlp","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
-   "--socket-timeout","15","--retries","2","--fragment-retries","2",
-   "--merge-output-format","mp4",
-   "-f",format_selector,
-   "--extractor-args","youtube:player-client=default;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
-   "--remote-components","ejs:github",
-   "-o",str(candidate),youtube_url
-  ]
-  try:
-   result=subprocess.run(command,capture_output=True,text=True,timeout=180,check=False)
-  except subprocess.TimeoutExpired:
-   errors.append(label+": превышен лимит загрузки 3 минуты")
-   print("yt-dlp timed out at "+label,flush=True)
-   break
-  if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
-   size=candidate.stat().st_size
-   if size<=2*1024*1024*1024:
-    candidate.replace(destination)
-    print(f"YouTube import downloaded {label}: {size} bytes",flush=True)
-    return destination
-   errors.append(label+": фактический размер превышает 2 ГБ")
+ for client in clients:
+  for label,format_selector in variants:
+   print(f"Starting yt-dlp YouTube import: client={client}, quality={label}",flush=True)
+   candidate=destination.with_name(destination.stem+"-"+client+"-"+label.replace(" ","-")+".mp4")
+   command=[
+    "yt-dlp","--verbose","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
+    "--force-ipv4","--socket-timeout","12","--retries","1","--fragment-retries","1",
+    "--merge-output-format","mp4",
+    "-f",format_selector,
+    "--extractor-args",f"youtube:player-client={client};youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
+    "--remote-components","ejs:github",
+    "-o",str(candidate),youtube_url
+   ]
+   try:
+    result=subprocess.run(command,capture_output=True,text=True,timeout=100,check=False)
+   except subprocess.TimeoutExpired as timeout_error:
+    detail=str(timeout_error.stderr or timeout_error.stdout or "")[-500:]
+    errors.append(f"{client} {label}: timeout 100s {detail}")
+    print(f"yt-dlp timed out: client={client}, quality={label}",flush=True)
+    candidate.unlink(missing_ok=True)
+    continue
+   if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
+    size=candidate.stat().st_size
+    if size<=2*1024*1024*1024:
+     candidate.replace(destination)
+     print(f"YouTube import downloaded {label} via {client}: {size} bytes",flush=True)
+     return destination
+    errors.append(f"{client} {label}: файл превышает 2 ГБ")
+   else:
+    detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-1100:]
+    errors.append(f"{client} {label}: {detail}")
+    print(f"yt-dlp failed: client={client}, quality={label}: {detail[-500:]}",flush=True)
    candidate.unlink(missing_ok=True)
-  else:
-   detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-1200:]
-   errors.append(label+": "+detail)
-   print(f"yt-dlp {label} failed: {detail[-700:]}",flush=True)
-   candidate.unlink(missing_ok=True)
-   if any(marker in detail.lower() for marker in ("failed to extract any player response","sign in to confirm","http error 403","video unavailable")):
-    break
- raise RuntimeError("Не удалось получить видео через yt-dlp. Проверены подходящие варианты качества. "+" | ".join(errors)[-1200:])
+   combined=(result.stderr or result.stdout or "").lower()
+   if any(marker in combined for marker in ("video unavailable","this video is private","has been removed","account has been terminated")):
+    raise RuntimeError("YouTube сообщает, что видео недоступно для публичного просмотра. "+detail[-500:])
+ raise RuntimeError("YouTube не отдал видеопоток ни одному из проверенных player-клиентов. "+ " | ".join(errors[-8:])[-1800:])
 
 PIPED_API_INSTANCES=[
  "https://pipedapi.kavin.rocks",
