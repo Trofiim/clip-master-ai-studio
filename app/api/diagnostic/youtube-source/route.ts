@@ -14,6 +14,9 @@ export async function GET(request: Request) {
     { name: 'IOS', header: '5', version: '21.09.3', ua: 'com.google.ios.youtube/21.09.3 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)', client: { clientName: 'IOS', clientVersion: '21.09.3', deviceMake: 'Apple', deviceModel: 'iPhone16,2', hl: 'ru', gl: 'NL' } },
     { name: 'ANDROID', header: '3', version: '21.09.3', ua: 'com.google.android.youtube/21.09.3 (Linux; U; Android 15; en_US)', client: { clientName: 'ANDROID', clientVersion: '21.09.3', androidSdkVersion: 35, osName: 'Android', osVersion: '15', hl: 'ru', gl: 'NL' } },
     { name: 'WEB', header: '1', version: '2.20260306.01.00', ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36', client: { clientName: 'WEB', clientVersion: '2.20260306.01.00', hl: 'ru', gl: 'NL' } },
+    { name: 'WEB_EMBEDDED_PLAYER', header: '56', version: '1.20260306.01.00', ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36', client: { clientName: 'WEB_EMBEDDED_PLAYER', clientVersion: '1.20260306.01.00', clientScreen: 'EMBED', hl: 'ru', gl: 'NL' } },
+    { name: 'ANDROID_VR', header: '28', version: '1.60.19', ua: 'com.google.android.youtube/1.60.19 (Linux; U; Android 12; en_US)', client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', androidSdkVersion: 32, deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12', hl: 'ru', gl: 'NL' } },
+    { name: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', header: '85', version: '2.0', ua: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.121/7.0 TV Safari/537.36', client: { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', clientScreen: 'EMBED', hl: 'ru', gl: 'NL' } },
   ];
 
   for (const c of clients) {
