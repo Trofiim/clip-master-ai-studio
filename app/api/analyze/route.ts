@@ -639,6 +639,10 @@ type SelectedClip = {
   hook: string;
   reason: string;
   score: number;
+  seriesPart?: number;
+  seriesTotal?: number;
+  seriesId?: string;
+  hasNext?: boolean;
 };
 
 function scoreCaptionSegment(rawText: string): number {
@@ -668,78 +672,153 @@ function selectClipsFromTranscript(
   _preferredDuration: number
 ): Omit<SelectedClip, 'score'>[] {
   const segments = input.map((segment) => ({
-    text: String(segment.text || '').replace(/\\s+/g, ' ').trim(),
+    text: String(segment.text || '').replace(/\s+/g, ' ').trim(),
     start: Math.max(0, Number(segment.start_seconds) || 0),
     duration: Math.max(0.25, Number(segment.duration_seconds) || 0.8),
-  })).filter((segment) => segment.text.length > 0).sort((a,b) => a.start-b.start);
+  })).filter((segment) => segment.text.length > 0).sort((a, b) => a.start - b.start);
   if (segments.length < 5) return [];
 
-  // Build sentence-sized editorial blocks first. Caption chunks are often
-  // fragments, so merge them until punctuation or a meaningful pause.
-  const sentences: Array<{start:number;end:number;text:string;score:number}> = [];
+  const sentences: Array<{ start: number; end: number; text: string; score: number }> = [];
   let current: typeof sentences[number] | null = null;
   for (const segment of segments) {
     const end = segment.start + segment.duration;
     const gap = current ? segment.start - current.end : 0;
-    if (!current) current = {start:segment.start,end,text:segment.text,score:scoreCaptionSegment(segment.text)};
+    if (!current) current = { start: segment.start, end, text: segment.text, score: scoreCaptionSegment(segment.text) };
     else {
-      current.end = Math.max(current.end,end);
+      current.end = Math.max(current.end, end);
       current.text += ' ' + segment.text;
       current.score += scoreCaptionSegment(segment.text);
     }
-    const finished = /[.!?…][”"')\\]]?$/.test(segment.text.trim());
+    const finished = /[.!?…][”"')\]]?$/.test(segment.text.trim());
     if (finished || gap > 1.8 || current.text.length > 520) {
-      sentences.push(current); current = null;
+      sentences.push(current);
+      current = null;
     }
   }
   if (current) sentences.push(current);
   if (!sentences.length) return [];
 
-  // Candidate boundaries are complete sentence groups. Durations are
-  // content-led: ordinary clips can be short or long; stories over 3 min
-  // are represented as consecutive, independently bounded parts.
+  const toClip = (group: typeof sentences, reason: string): SelectedClip => {
+    const first = group[0];
+    const last = group[group.length - 1];
+    const opening = group.slice(0, Math.min(3, group.length)).map((item) => item.text).join(' ');
+    const titleSource = group.slice(0, 5).sort((a, b) => b.score - a.score)[0]?.text || opening;
+    const duration = Math.max(1, last.end - first.start);
+    const score = group.reduce((sum, item) => sum + item.score, 0) / Math.sqrt(Math.max(1, duration / 30));
+    return {
+      start_seconds: Number(first.start.toFixed(2)),
+      end_seconds: Number(last.end.toFixed(2)),
+      title: titleSource.replace(/[.!?…]+$/g, '').slice(0, 78).trim() || 'Сильный момент',
+      hook: opening.slice(0, 220),
+      reason,
+      score,
+    };
+  };
+
+  const seriesCandidates: SelectedClip[][] = [];
+  // A long block is split only when its transcript contains several explicit
+  // narrative cues. This avoids chopping an ordinary continuous monologue
+  // into arbitrary installments.
+  const narrativeCue = /\b(истори\w*|однажды|случил\w*|случа\w*|помню|в тот момент|после этого|сначала|затем|конфликт\w*|скандал\w*|ситуаци\w*|расскажу|рассказ\w*|в итоге)\b/gi;
+  const runs: Array<typeof sentences> = [];
+  let run: typeof sentences = [];
+  for (const sentence of sentences) {
+    if (run.length && sentence.start - run[run.length - 1].end > 3.5) {
+      runs.push(run);
+      run = [];
+    }
+    run.push(sentence);
+  }
+  if (run.length) runs.push(run);
+
+  for (const block of runs) {
+    const blockDuration = block[block.length - 1].end - block[0].start;
+    const blockText = block.map((item) => item.text).join(' ');
+    const cues = [...blockText.matchAll(narrativeCue)].length;
+    if (blockDuration < 190 || blockText.length < 700 || cues < 3) continue;
+
+    const parts: SelectedClip[][] = [];
+    let cursor = 0;
+    while (cursor < block.length) {
+      let cut = cursor;
+      while (cut + 1 < block.length && block[cut + 1].end - block[cursor].start <= 165) cut++;
+      if (cut === block.length - 1) {
+        parts.push(block.slice(cursor));
+        break;
+      }
+      while (cut > cursor && block[cut].end - block[cursor].start < 95) cut--;
+      if (cut <= cursor) {
+        parts.length = 0;
+        break;
+      }
+      parts.push(block.slice(cursor, cut + 1));
+      cursor = cut + 1;
+    }
+    if (parts.length < 2 || parts.some((part) => part[part.length - 1].end - part[0].start < 55)) continue;
+
+    const clips = parts.map((part, index) => {
+      const clip = toClip(part, 'Последовательная часть одной длинной истории; границы проходят по завершённым репликам.');
+      const partNumber = index + 1;
+      return {
+        ...clip,
+        title: clip.title.slice(0, 65) + ' — часть ' + partNumber,
+        seriesPart: partNumber,
+        seriesTotal: parts.length,
+        seriesId: String(Math.round(block[0].start)),
+        hasNext: partNumber < parts.length,
+      };
+    });
+    const averageScore = clips.reduce((sum, clip) => sum + clip.score, 0) / clips.length;
+    if (averageScore >= 5) seriesCandidates.push(clips);
+  }
+
+  seriesCandidates.sort((a, b) =>
+    b.reduce((sum, clip) => sum + clip.score, 0) - a.reduce((sum, clip) => sum + clip.score, 0)
+  );
+  const selected: SelectedClip[] = [];
+  const chosenSeries = seriesCandidates.find((series) => series.length <= count);
+  if (chosenSeries) selected.push(...chosenSeries);
+
   const candidates: SelectedClip[] = [];
   const seen = new Set<string>();
   const maxPart = 178;
-  for (let i=0;i<sentences.length;i++) {
-    for (let j=i;j<sentences.length;j++) {
-      const first=sentences[i], last=sentences[j];
-      const duration=last.end-first.start;
-      if (duration>maxPart) break;
-      if (duration<22) continue;
-      const group=sentences.slice(i,j+1);
-      const text=group.map(x=>x.text).join(' ');
-      if (text.length<100) continue;
-      const lastText=last.text.trim();
-      const complete=/[.!?…][”"')\\]]?$/.test(lastText);
-      const opening=group.slice(0,Math.min(3,group.length)).map(x=>x.text).join(' ');
-      const avg=group.reduce((sum,x)=>sum+x.score,0)/Math.sqrt(Math.max(1,duration/30));
-      const openingScore=group.slice(0,3).reduce((sum,x)=>sum+x.score,0)*0.18;
-      const closure=complete?1.1:-2.2;
-      const contextPenalty=/^(и |но |потому что|поэтому|что |это |вот )/i.test(first.text)?1.5:0;
-      const score=avg+openingScore+closure-contextPenalty;
-      if (score<5) continue;
-      const key=Math.round(first.start)+':'+Math.round(last.end);
-      if(seen.has(key)) continue; seen.add(key);
-      const titleSource=group.slice(0,5).sort((x,y)=>y.score-x.score)[0]?.text||opening;
-      candidates.push({
-        start_seconds:Number(first.start.toFixed(2)),
-        end_seconds:Number(last.end.toFixed(2)),
-        title:titleSource.replace(/[.!?…]+$/g,'').slice(0,88).trim()||'Сильный момент',
-        hook:opening.slice(0,220),
-        reason:'Законченный смысловой фрагмент с контекстом и естественной границей.',
-        score
-      });
+  for (let i = 0; i < sentences.length; i++) {
+    for (let j = i; j < sentences.length; j++) {
+      const first = sentences[i], last = sentences[j];
+      const duration = last.end - first.start;
+      if (duration > maxPart) break;
+      if (duration < 22) continue;
+      const group = sentences.slice(i, j + 1);
+      const text = group.map((item) => item.text).join(' ');
+      if (text.length < 100) continue;
+      const complete = /[.!?…][”"')\]]?$/.test(last.text.trim());
+      const opening = group.slice(0, Math.min(3, group.length)).map((item) => item.text).join(' ');
+      const avg = group.reduce((sum, item) => sum + item.score, 0) / Math.sqrt(Math.max(1, duration / 30));
+      const openingScore = group.slice(0, 3).reduce((sum, item) => sum + item.score, 0) * 0.18;
+      const closure = complete ? 1.1 : -2.2;
+      const contextPenalty = /^(и |но |потому что|поэтому|что |это |вот )/i.test(first.text) ? 1.5 : 0;
+      const score = avg + openingScore + closure - contextPenalty;
+      if (score < 5) continue;
+      const key = Math.round(first.start) + ':' + Math.round(last.end);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const candidate = toClip(group, 'Законченный смысловой фрагмент с контекстом и естественной границей.');
+      candidate.score = score;
+      candidate.hook = opening.slice(0, 220);
+      candidates.push(candidate);
     }
   }
-  candidates.sort((x,y)=>y.score-x.score);
-  const selected: SelectedClip[]=[];
-  for(const candidate of candidates) {
-    if(selected.length>=count) break;
-    const separated=selected.every(x=>candidate.end_seconds+12<=x.start_seconds||candidate.start_seconds>=x.end_seconds+12);
-    if(separated) selected.push(candidate);
+  candidates.sort((a, b) => b.score - a.score);
+  for (const candidate of candidates) {
+    if (selected.length >= count) break;
+    const separated = selected.every((item) =>
+      candidate.end_seconds + 12 <= item.start_seconds || candidate.start_seconds >= item.end_seconds + 12
+    );
+    if (separated) selected.push(candidate);
   }
-  return selected.sort((x,y)=>x.start_seconds-y.start_seconds).map(({score,...clip})=>clip);
+  return selected
+    .sort((a, b) => a.start_seconds - b.start_seconds)
+    .map(({ score, ...clip }) => clip);
 }
 
 export async function POST(req: Request) {
