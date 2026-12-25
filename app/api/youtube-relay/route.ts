@@ -78,7 +78,7 @@ export async function GET(request: Request) {
     const format = selectFormat(player, kind);
     if (!format?.url) return NextResponse.json({ error: `No supported ${kind} MP4 stream` }, { status: 422 });
     const upstream = await fetch(format.url, {
-      headers: { Range: range, 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1' },
+      headers: { Range: range },
       cache: 'no-store',
       signal: AbortSignal.timeout(45000),
     });
