@@ -639,7 +639,7 @@ def run_youtube_import(job_id,youtube_url):
     # Keep large sources on the worker disk for this render instead of rejecting them
     # at the 520 MiB Supabase multipart-storage ceiling. Finished clips are persisted.
     source_size=source.stat().st_size
-    clips=get(f"clips?job_id=eq.{job_id}&select=id&user_id&limit=1")
+    clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=1")
     if not clips:
      if source_size<=520*1024*1024:
       storage_path=upload_source_in_parts(source,user_id,job_id)
