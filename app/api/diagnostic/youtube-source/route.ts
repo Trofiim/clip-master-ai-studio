@@ -40,9 +40,9 @@ export async function GET() {
         reason: String(p?.playabilityStatus?.reason || '').slice(0, 180) || null,
         title: p?.videoDetails?.title || null,
         duration: p?.videoDetails?.lengthSeconds || null,
-        captionTracks: p?.captions?.playerCaptionsTracklistRenderer?.captionTracks?.length || 0,
-        formats: p?.streamingData?.formats?.length || 0,
-        adaptiveFormats: p?.streamingData?.adaptiveFormats?.length || 0,
+        captionTracks: (p?.captions?.playerCaptionsTracklistRenderer?.captionTracks || []).map((t: any) => ({ language: t.languageCode || null, kind: t.kind || 'manual', hasBaseUrl: Boolean(t.baseUrl) })),
+        formats: (p?.streamingData?.formats || []).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
+        adaptiveFormats: (p?.streamingData?.adaptiveFormats || []).slice(0, 12).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, bitrate: f.bitrate, width: f.width || null, height: f.height || null, fps: f.fps || null, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
         hasHls: Boolean(p?.streamingData?.hlsManifestUrl),
         hasDash: Boolean(p?.streamingData?.dashManifestUrl),
       });
