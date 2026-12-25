@@ -7,7 +7,7 @@ export const maxDuration = 20;
 // It does not download media, store cookies, or expose request headers.
 const VIDEO_ID = '_HhssqkqVNU';
 
-export async function GET() {
+export async function GET(request: Request) {
   const started = Date.now();
   const results: any[] = [];
   const clients = [
@@ -65,6 +65,8 @@ export async function GET() {
       const relayUrl = new URL('/api/youtube-relay', 'https://' + (process.env.VERCEL_URL || 'clip-master-ai-studio.vercel.app'));
       relayUrl.searchParams.set('videoId', VIDEO_ID);
       relayUrl.searchParams.set('kind', kind);
+      const shareToken = new URL(request.url).searchParams.get('_vercel_share');
+      if (shareToken) relayUrl.searchParams.set('_vercel_share', shareToken);
       const response = await fetch(relayUrl.toString(), {
         headers: {
           'Authorization': 'Bearer ' + (process.env.RENDER_WORKER_SECRET || ''),
