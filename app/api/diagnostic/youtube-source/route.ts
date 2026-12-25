@@ -19,6 +19,70 @@ export async function GET(request: Request) {
     { name: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', header: '85', version: '2.0', ua: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.121/7.0 TV Safari/537.36', client: { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', clientScreen: 'EMBED', hl: 'ru', gl: 'NL' } },
   ];
 
+  const relayKind = new URL(request.url).searchParams.get('kind');
+  if (relayKind) {
+    const secret = process.env.RENDER_WORKER_SECRET || '';
+    if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const videoId = new URL(request.url).searchParams.get('videoId') || VIDEO_ID;
+    const range = request.headers.get('range') || '';
+    const match = range.match(/^bytes=(\\d+)-(\\d+)$/);
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || !['video', 'audio'].includes(relayKind) || !match) {
+      return NextResponse.json({ error: 'Invalid relay request' }, { status: 400 });
+    }
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end - start + 1 > 32 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Invalid byte range' }, { status: 416 });
+    }
+    try {
+      const ios = clients[0];
+      const playerResponse = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': ios.ua,
+          'Origin': 'https://www.youtube.com',
+          'Referer': 'https://www.youtube.com/',
+          'X-YouTube-Client-Name': ios.header,
+          'X-YouTube-Client-Version': ios.version,
+        },
+        body: JSON.stringify({ videoId, context: { client: ios.client }, contentCheckOk: true, racyCheckOk: true }),
+      });
+      const player: any = await playerResponse.json().catch(() => ({}));
+      if (!playerResponse.ok || player?.playabilityStatus?.status !== 'OK') {
+        return NextResponse.json({ error: String(player?.playabilityStatus?.reason || player?.playabilityStatus?.status || `Player HTTP ${playerResponse.status}`).slice(0, 180) }, { status: 502 });
+      }
+      const formats = player?.streamingData?.adaptiveFormats || [];
+      const candidates = formats.filter((format: any) => typeof format.url === 'string' && String(format.mimeType || '').startsWith(relayKind === 'video' ? 'video/mp4' : 'audio/mp4'));
+      let format: any = null;
+      if (relayKind === 'video') {
+        format = candidates.filter((f: any) => String(f.mimeType).includes('avc1') && Number(f.height || 0) <= 1080).sort((a: any, b: any) => Number(b.height || 0) - Number(a.height || 0) || Number(b.bitrate || 0) - Number(a.bitrate || 0))[0];
+      } else {
+        format = candidates.filter((f: any) => String(f.mimeType).includes('mp4a.40.2')).sort((a: any, b: any) => Number(b.bitrate || 0) - Number(a.bitrate || 0))[0] || candidates[0];
+      }
+      if (!format?.url) return NextResponse.json({ error: `No supported ${relayKind} MP4 stream` }, { status: 422 });
+      const media = await fetch(format.url, { headers: { Range: range }, cache: 'no-store', signal: AbortSignal.timeout(45000) });
+      if (media.status !== 206 || !media.body) {
+        await media.body?.cancel();
+        return NextResponse.json({ error: `YouTube media range failed: HTTP ${media.status}` }, { status: 502 });
+      }
+      const headers = new Headers();
+      for (const name of ['content-range', 'content-length', 'content-type', 'accept-ranges']) {
+        const value = media.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      headers.set('Cache-Control', 'no-store');
+      headers.set('X-ClipMaster-Format', String(format.itag || 'unknown'));
+      return new Response(media.body, { status: 206, headers });
+    } catch (error: any) {
+      return NextResponse.json({ error: String(error?.message || error).slice(0, 240) }, { status: 502 });
+    }
+  }
+
   for (const c of clients) {
     try {
       const response = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
