@@ -9,6 +9,7 @@ SUPABASE_URL=os.environ.get("SUPABASE_URL","").rstrip("/")
 SERVICE_KEY=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
 WORKER_SECRET=os.environ.get("RENDER_WORKER_SECRET","")
 TUNELIO_API_KEY=os.environ.get("TUNELIO_API_KEY","")
+VERCEL_YOUTUBE_RELAY_URL=os.environ.get("VERCEL_YOUTUBE_RELAY_URL","").rstrip("/")
 BUCKET="clipmaster-media"
 app=FastAPI(title="ClipMaster FFmpeg Worker")
 class RenderRequest(BaseModel): job_id:str
@@ -233,11 +234,75 @@ def run_bounded_command(command,timeout):
   raise subprocess.TimeoutExpired(command,timeout,output=stdout,stderr=stderr)
  return subprocess.CompletedProcess(command,process.returncode,stdout,stderr)
 
+def download_youtube_via_vercel(video_id,destination):
+ if not VERCEL_YOUTUBE_RELAY_URL or not WORKER_SECRET:
+  raise RuntimeError("Vercel YouTube relay is not configured.")
+ if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
+  raise RuntimeError("Invalid YouTube video ID for relay.")
+ chunk_size=32*1024*1024
+ max_size=2*1024*1024*1024
+ def download_track(kind,target):
+  headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes=0-{chunk_size-1}"}
+  with requests.get(f"{VERCEL_YOUTUBE_RELAY_URL}?videoId={video_id}&kind={kind}",headers=headers,stream=True,timeout=(15,60)) as response:
+   if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} first range HTTP {response.status_code}: {response.text[:180]}")
+   content_range=response.headers.get("Content-Range","")
+   match=re.fullmatch(r"bytes (\\d+)-(\\d+)/(\\d+)",content_range)
+   if not match or int(match.group(1))!=0: raise RuntimeError(f"Vercel relay {kind} returned invalid Content-Range.")
+   total=int(match.group(3))
+   if total<=0 or total>max_size: raise RuntimeError(f"YouTube {kind} stream size {total} exceeds the 2 GiB limit.")
+   received=0
+   with open(target,"wb") as out:
+    for block in response.iter_content(1024*1024):
+     if block: out.write(block); received+=len(block)
+   if received!=int(match.group(2))+1: raise RuntimeError(f"Incomplete first {kind} range.")
+  start=received
+  while start<total:
+   end=min(total-1,start+chunk_size-1)
+   headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes={start}-{end}"}
+   with requests.get(f"{VERCEL_YOUTUBE_RELAY_URL}?videoId={video_id}&kind={kind}",headers=headers,stream=True,timeout=(15,60)) as response:
+    if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} range HTTP {response.status_code}: {response.text[:180]}")
+    expected=f"bytes {start}-{end}/{total}"
+    if response.headers.get("Content-Range")!=expected: raise RuntimeError(f"Vercel relay {kind} returned an unexpected byte range.")
+    written=0
+    with open(target,"ab") as out:
+     for block in response.iter_content(1024*1024):
+      if block: out.write(block); written+=len(block)
+    if written!=end-start+1: raise RuntimeError(f"Incomplete {kind} byte range at {start}.")
+   start=end+1
+  if Path(target).stat().st_size!=total: raise RuntimeError(f"Downloaded {kind} stream size mismatch.")
+  print(f"Vercel relay downloaded {kind}: {total} bytes",flush=True)
+  return total
+ video_path=destination.with_name(destination.stem+"-video-only.mp4")
+ audio_path=destination.with_name(destination.stem+"-audio-only.m4a")
+ try:
+  from concurrent.futures import ThreadPoolExecutor
+  with ThreadPoolExecutor(max_workers=2) as pool:
+   video_future=pool.submit(download_track,"video",video_path)
+   audio_future=pool.submit(download_track,"audio",audio_path)
+   video_size=video_future.result()
+   audio_size=audio_future.result()
+  if video_size+audio_size>max_size: raise RuntimeError("Combined YouTube streams exceed the 2 GiB limit.")
+  result=run_bounded_command(["ffmpeg","-y","-i",str(video_path),"-i",str(audio_path),"-map","0:v:0","-map","1:a:0","-c","copy","-movflags","+faststart",str(destination)],timeout=300)
+  if result.returncode!=0 or not destination.exists() or destination.stat().st_size<1024:
+   raise RuntimeError("FFmpeg could not merge the relayed YouTube streams: "+str(result.stderr or result.stdout)[-500:])
+  print(f"Vercel relay assembled source: {destination.stat().st_size} bytes",flush=True)
+  return destination
+ finally:
+  video_path.unlink(missing_ok=True)
+  audio_path.unlink(missing_ok=True)
+
 def download_youtube_video(youtube_url,destination):
  parsed=urlparse(youtube_url)
  host=(parsed.hostname or "").lower()
  if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
   raise RuntimeError("Некорректная ссылка YouTube.")
+ query=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed.query)
+ video_id=(query.get("v") or [parsed.path.rstrip("/").split("/")[-1]])[0]
+ try:
+  download_youtube_via_vercel(str(video_id),destination)
+  return destination
+ except Exception as relay_error:
+  print("Vercel YouTube relay failed: "+str(relay_error)[:1000],flush=True)
  wait_for_pot_provider()
  # YouTube increasingly rejects datacenter IPs. Try independent player clients
  # rather than repeating the same player response with lower resolutions.
