@@ -239,9 +239,9 @@ def download_youtube_via_vercel(video_id,destination):
   raise RuntimeError("Vercel YouTube relay is not configured.")
  if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
   raise RuntimeError("Invalid YouTube video ID for relay.")
- chunk_size=32*1024*1024
  max_size=2*1024*1024*1024
  def download_track(kind,target):
+  chunk_size=8*1024*1024 if kind=="video" else 1024*1024
   relay_url=VERCEL_YOUTUBE_RELAY_URL+("&" if "?" in VERCEL_YOUTUBE_RELAY_URL else "?")+f"videoId={video_id}&kind={kind}"
   headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes=0-{chunk_size-1}"}
   with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
