@@ -110,14 +110,17 @@ export async function GET(request: Request) {
         captionTracks: (p?.captions?.playerCaptionsTracklistRenderer?.captionTracks || []).map((t: any) => ({ language: t.languageCode || null, kind: t.kind || 'manual', hasBaseUrl: Boolean(t.baseUrl) })),
         formats: (p?.streamingData?.formats || []).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
         adaptiveFormats: (p?.streamingData?.adaptiveFormats || []).filter((f: any) => String(f.mimeType || '').startsWith('video/mp4') || String(f.mimeType || '').startsWith('audio/mp4')).slice(0, 20).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, bitrate: f.bitrate, width: f.width || null, height: f.height || null, fps: f.fps || null, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
-        mediaRangeTests: await Promise.all(['video/mp4', 'audio/mp4'].map(async (kind: string) => {
-          const format = (p?.streamingData?.adaptiveFormats || []).find((f: any) => String(f.mimeType || '').startsWith(kind) && f.url && (kind !== 'video/mp4' || Number(f.height || 0) >= 720));
-          if (!format?.url) return { kind, available: false };
+        mediaRangeTests: await Promise.all([
+          { label: 'video1080p', format: (p?.streamingData?.adaptiveFormats || []).find((f: any) => String(f.mimeType || '').startsWith('video/mp4') && String(f.mimeType || '').includes('avc1') && Number(f.height || 0) === 1080), range: 'bytes=0-8388607' },
+          { label: 'audio140', format: (p?.streamingData?.adaptiveFormats || []).find((f: any) => f.itag === 140 && f.url), range: 'bytes=0-1048575' },
+          { label: 'audio139', format: (p?.streamingData?.adaptiveFormats || []).find((f: any) => f.itag === 139 && f.url), range: 'bytes=0-1048575' },
+        ].map(async (test: any) => {
+          if (!test.format?.url) return { kind: test.label, available: false };
           try {
-            const media = await fetch(format.url, { headers: { Range: 'bytes=0-8388607' }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
+            const media = await fetch(test.format.url, { headers: { Range: test.range }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
             await media.body?.cancel();
-            return { kind, available: true, itag: format.itag, status: media.status, contentRange: media.headers.get('content-range'), contentLength: media.headers.get('content-length'), contentType: media.headers.get('content-type') };
-          } catch (e: any) { return { kind, available: true, itag: format.itag, error: String(e?.message || e).slice(0, 160) }; }
+            return { kind: test.label, available: true, itag: test.format.itag, status: media.status, contentRange: media.headers.get('content-range'), contentLength: media.headers.get('content-length'), contentType: media.headers.get('content-type') };
+          } catch (e: any) { return { kind: test.label, available: true, itag: test.format.itag, error: String(e?.message || e).slice(0, 160) }; }
         })),
         hasHls: Boolean(p?.streamingData?.hlsManifestUrl),
         hasDash: Boolean(p?.streamingData?.dashManifestUrl),
