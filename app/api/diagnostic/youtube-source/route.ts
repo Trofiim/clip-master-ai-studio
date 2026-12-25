@@ -1,0 +1,57 @@
+import { NextResponse } from 'next/server';
+
+export const runtime = 'nodejs';
+export const maxDuration = 20;
+
+// Temporary, fixed-ID diagnostic: tests what Vercel's own egress can see.
+// It does not download media, store cookies, or expose request headers.
+const VIDEO_ID = '_HhssqkqVNU';
+
+export async function GET() {
+  const started = Date.now();
+  const results: any[] = [];
+  const clients = [
+    { name: 'IOS', header: '5', version: '21.09.3', ua: 'com.google.ios.youtube/21.09.3 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X)', client: { clientName: 'IOS', clientVersion: '21.09.3', deviceMake: 'Apple', deviceModel: 'iPhone16,2', hl: 'ru', gl: 'NL' } },
+    { name: 'ANDROID', header: '3', version: '21.09.3', ua: 'com.google.android.youtube/21.09.3 (Linux; U; Android 15; en_US)', client: { clientName: 'ANDROID', clientVersion: '21.09.3', androidSdkVersion: 35, osName: 'Android', osVersion: '15', hl: 'ru', gl: 'NL' } },
+    { name: 'WEB', header: '1', version: '2.20260306.01.00', ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36', client: { clientName: 'WEB', clientVersion: '2.20260306.01.00', hl: 'ru', gl: 'NL' } },
+  ];
+
+  for (const c of clients) {
+    try {
+      const response = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(9000),
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': c.ua,
+          'Origin': 'https://www.youtube.com',
+          'Referer': 'https://www.youtube.com/',
+          'X-YouTube-Client-Name': c.header,
+          'X-YouTube-Client-Version': c.version,
+        },
+        body: JSON.stringify({ videoId: VIDEO_ID, context: { client: c.client }, contentCheckOk: true, racyCheckOk: true }),
+      });
+      const p: any = await response.json().catch(() => ({}));
+      results.push({
+        client: c.name,
+        http: response.status,
+        playability: p?.playabilityStatus?.status || null,
+        reason: String(p?.playabilityStatus?.reason || '').slice(0, 180) || null,
+        title: p?.videoDetails?.title || null,
+        duration: p?.videoDetails?.lengthSeconds || null,
+        captionTracks: p?.captions?.playerCaptionsTracklistRenderer?.captionTracks?.length || 0,
+        formats: p?.streamingData?.formats?.length || 0,
+        adaptiveFormats: p?.streamingData?.adaptiveFormats?.length || 0,
+        hasHls: Boolean(p?.streamingData?.hlsManifestUrl),
+        hasDash: Boolean(p?.streamingData?.dashManifestUrl),
+      });
+    } catch (e: any) {
+      results.push({ client: c.name, error: String(e?.message || e).slice(0, 180) });
+    }
+  }
+
+  return NextResponse.json({ videoId: VIDEO_ID, elapsedMs: Date.now() - started, results }, {
+    headers: { 'Cache-Control': 'no-store' },
+  });
+}
