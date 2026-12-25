@@ -254,7 +254,7 @@ def download_youtube_video(youtube_url,destination):
   command=[
    "yt-dlp","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
    "--socket-timeout","15","--retries","2","--fragment-retries","2",
-   "--max-filesize","490M","--merge-output-format","mp4",
+   "--merge-output-format","mp4",
    "-f",format_selector,
    "--extractor-args","youtube:player-client=default;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
    "--remote-components","ejs:github",
@@ -268,11 +268,11 @@ def download_youtube_video(youtube_url,destination):
    break
   if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
    size=candidate.stat().st_size
-   if size<=500*1024*1024:
+   if size<=2*1024*1024*1024:
     candidate.replace(destination)
     print(f"YouTube import downloaded {label}: {size} bytes",flush=True)
     return destination
-   errors.append(label+": фактический размер превышает 500 МБ")
+   errors.append(label+": фактический размер превышает 2 ГБ")
    candidate.unlink(missing_ok=True)
   else:
    detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-1200:]
@@ -345,7 +345,7 @@ def download_piped_video(youtube_url,destination):
     try:
      fetch_authorized_video(stream_url,str(candidate))
      size=candidate.stat().st_size if candidate.exists() else 0
-     if 1024<=size<=500*1024*1024:
+     if 1024<=size<=2*1024*1024*1024:
       candidate.replace(destination)
       print(f"Piped fallback downloaded {video_id} from {api_host} at {stream.get('height')}p: {size} bytes",flush=True)
       return destination
@@ -636,20 +636,27 @@ def run_youtube_import(job_id,youtube_url):
        except Exception as piped_error:
         print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
         raise RuntimeError("Не удалось скачать видео через yt-dlp, резервный источник, Invidious и Piped. yt-dlp: "+str(yt_error)[:300]+" | alternate: "+str(alternate_error or "не задан")[:300]+" | Invidious: "+str(invidious_error)[:300]+" | Piped: "+str(piped_error)[:300])
-    storage_path=upload_source_in_parts(source,user_id,job_id)
-  # Import and render are one automatic pipeline. Clear the durable import marker
-  # before rendering so the recovery loop cannot start a second import/render.
-  metadata=job.get("metadata") or {}
-  if not isinstance(metadata,dict): metadata={}
-  metadata.pop("_worker_youtube_url",None)
-  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
-  # A source-only import is valid even when no clip timecodes have been saved yet.
-  # Keep the original video available for later editing instead of failing the job.
-  clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=1")
-  if not clips:
-   patch(f"video_jobs?id=eq.{job_id}",{"status":"awaiting_source","error_message":None})
-   return
-  run_render(job_id)
+    # Keep large sources on the worker disk for this render instead of rejecting them
+    # at the 520 MiB Supabase multipart-storage ceiling. Finished clips are persisted.
+    source_size=source.stat().st_size
+    clips=get(f"clips?job_id=eq.{job_id}&select=id&user_id&limit=1")
+    if not clips:
+     if source_size<=520*1024*1024:
+      storage_path=upload_source_in_parts(source,user_id,job_id)
+      metadata.pop("_worker_youtube_url",None)
+      patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","metadata":metadata,"error_message":None})
+      return
+     raise RuntimeError("Исходник больше 520 МБ, а для сохранения без нарезки требуется отдельное хранилище. Сначала выберите фрагменты.")
+    metadata.pop("_worker_youtube_url",None)
+    metadata["_worker_source_size_bytes"]=source_size
+    metadata["_worker_source_retention"]="temporary_render_only" if source_size>520*1024*1024 else "cloud_manifest"
+    if source_size<=520*1024*1024:
+     storage_path=upload_source_in_parts(source,user_id,job_id)
+     patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
+     run_render(job_id)
+    else:
+     patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":None,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
+     run_render(job_id,source_override=str(source))
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception: pass
@@ -886,7 +893,7 @@ def run_render(job_id,source_override=None):
      cmd += ["-user_agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","-referer","https://www.youtube.com/","-rw_timeout","30000000","-i",str(hls_url)]
     else:
      cmd += ["-i",str(source)]
-    cmd += ["-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","ultrafast","-crf","28","-c:a","aac","-b:a","96k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
+    cmd += ["-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","veryfast","-crf","22","-c:a","aac","-b:a","160k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=run_bounded_command(cmd,900)
     if result.returncode or not out.exists() or out.stat().st_size==0:
      print(f"FFmpeg render failed for clip {clip['id']}: {result.stderr[-4000:]}",flush=True)
