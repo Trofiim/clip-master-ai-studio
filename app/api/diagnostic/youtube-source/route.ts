@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     }
     const videoId = new URL(request.url).searchParams.get('videoId') || VIDEO_ID;
     const range = request.headers.get('range') || '';
-    const match = range.match(/^bytes=(\\d+)-(\\d+)$/);
+    const match = range.match(/^bytes=(\d+)-(\d+)$/);
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || !['video', 'audio'].includes(relayKind) || !match) {
       return NextResponse.json({ error: 'Invalid relay request' }, { status: 400 });
     }
