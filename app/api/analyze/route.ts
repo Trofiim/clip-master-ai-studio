@@ -737,7 +737,7 @@ function selectClipsFromTranscript(
     const cues = [...blockText.matchAll(narrativeCue)].length;
     if (blockDuration < 190 || blockText.length < 700 || cues < 3) continue;
 
-    const parts: SelectedClip[][] = [];
+    const parts: Array<typeof sentences> = [];
     let cursor = 0;
     while (cursor < block.length) {
       let cut = cursor;
