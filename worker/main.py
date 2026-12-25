@@ -840,6 +840,7 @@ def run_render(job_id,source_override=None):
      part_info=series_parts.get(str(clip.get("clip_index"))) or {}
      if isinstance(part_info,dict) and part_info.get("has_next"):
       selected.append((0.0,min(3.2,duration),"ПРОДОЛЖЕНИЕ В СЛЕДУЮЩЕЙ ЧАСТИ"))
+      selected.sort(key=lambda item:item[0])
      import re,textwrap
      subtitle_file=root/(clip["id"]+".ass")
      def ass_time(value):
