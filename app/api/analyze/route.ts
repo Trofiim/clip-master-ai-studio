@@ -899,9 +899,12 @@ export async function POST(req: Request) {
         duration_seconds: Math.max(0, Number(segment.duration_seconds) || 0),
       })),
       sourceStatus: 'queued_for_youtube_import',
-      selectionMethod: 'sentence-boundary-content-led-v2',
+      selectionMethod: 'sentence-boundary-content-led-v3',
       durationPolicy: 'variable-content-led; long stories split into sequential parts',
       analysisCompletedAt: new Date().toISOString(),
+      seriesParts: Object.fromEntries(selectedClips.flatMap((clip, index) => clip.seriesPart
+        ? [[String(index + 1), { part: clip.seriesPart, parts: clip.seriesTotal, has_next: Boolean(clip.hasNext), series_id: clip.seriesId }]]
+        : [])),
       clipCount: selectedClips.length,
       _worker_youtube_url: url,
       _worker_attempts: 0,
