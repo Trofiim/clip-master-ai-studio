@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
+export const preferredRegion = 'fra1';
 
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const IOS_VERSION = process.env.YT_IOS_CLIENT_VERSION || '21.09.3';
@@ -21,7 +22,7 @@ async function getPlayer(videoId: string) {
     },
     body: JSON.stringify({
       videoId,
-      context: { client: { clientName: 'IOS', clientVersion: IOS_VERSION, deviceMake: 'Apple', deviceModel: 'iPhone16,2', hl: 'ru', gl: 'NL' } },
+      context: { client: { clientName: 'IOS', clientVersion: IOS_VERSION, deviceMake: 'Apple', deviceModel: 'iPhone16,2', hl: 'ru', gl: 'SE' } },
       contentCheckOk: true,
       racyCheckOk: true,
     }),
