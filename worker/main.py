@@ -280,9 +280,11 @@ def download_youtube_video(youtube_url,destination):
     errors.append(f"{client} {label}: {detail}")
     print(f"yt-dlp failed: client={client}, quality={label}: {detail[-500:]}",flush=True)
    candidate.unlink(missing_ok=True)
-   combined=(result.stderr or result.stdout or "").lower()
+   combined=((result.stderr or "")+chr(10)+(result.stdout or "")).lower()
    if any(marker in combined for marker in ("video unavailable","this video is private","has been removed","account has been terminated")):
     raise RuntimeError("YouTube сообщает, что видео недоступно для публичного просмотра. "+detail[-500:])
+   if any(marker in combined for marker in ("login_required","sign in to confirm","confirm you’re not a bot","confirm you are not a bot")):
+    raise RuntimeError("YouTube блокирует запросы с IP облачного сервера и требует подтверждения входа. PO-токен сам по себе это ограничение не снимает; дальнейшие повторы на том же IP бессмысленны. "+detail[-500:])
  raise RuntimeError("YouTube не отдал видеопоток ни одному из проверенных player-клиентов. "+ " | ".join(errors[-8:])[-1800:])
 
 PIPED_API_INSTANCES=[
