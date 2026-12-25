@@ -792,7 +792,7 @@ def run_render(job_id,source_override=None):
    direct_stream=None
   if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or direct_stream or source_override):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
-  clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,start_seconds,end_seconds,status,storage_path&order=clip_index.asc")
+  clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,clip_index,start_seconds,end_seconds,status,storage_path&order=clip_index.asc")
   if not clips:
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Нет выбранных фрагментов."});return
   with tempfile.TemporaryDirectory(prefix="clipmaster-") as tmp:
@@ -835,6 +835,11 @@ def run_render(job_id,source_override=None):
       selected[index]=(current[0],max(current[0]+0.25,next_start),current[2])
     vf=video_filter(job.get("aspect_ratio","9:16"))
     if selected:
+     # Show a continuation card only for clips explicitly linked by analysis.
+     series_parts=(job.get("metadata") or {}).get("seriesParts") or {}
+     part_info=series_parts.get(str(clip.get("clip_index"))) or {}
+     if isinstance(part_info,dict) and part_info.get("has_next"):
+      selected.append((0.0,min(3.2,duration),"ПРОДОЛЖЕНИЕ В СЛЕДУЮЩЕЙ ЧАСТИ"))
      import re,textwrap
      subtitle_file=root/(clip["id"]+".ass")
      def ass_time(value):
