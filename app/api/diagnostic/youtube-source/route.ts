@@ -6,6 +6,7 @@ export const maxDuration = 20;
 // Temporary, fixed-ID diagnostic: tests what Vercel's own egress can see.
 // It does not download media, store cookies, or expose request headers.
 const VIDEO_ID = '_HhssqkqVNU';
+const youtubeFormatCache = new Map<string, { format: any; expiresAt: number }>();
 
 export async function GET(request: Request) {
   const started = Date.now();
@@ -37,34 +38,42 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Invalid byte range' }, { status: 416 });
     }
     try {
-      const ios = clients[0];
-      const playerResponse = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-        method: 'POST',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(12000),
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': ios.ua,
-          'Origin': 'https://www.youtube.com',
-          'Referer': 'https://www.youtube.com/',
-          'X-YouTube-Client-Name': ios.header,
-          'X-YouTube-Client-Version': ios.version,
-        },
-        body: JSON.stringify({ videoId, context: { client: ios.client }, contentCheckOk: true, racyCheckOk: true }),
-      });
-      const player: any = await playerResponse.json().catch(() => ({}));
-      if (!playerResponse.ok || player?.playabilityStatus?.status !== 'OK') {
-        return NextResponse.json({ error: String(player?.playabilityStatus?.reason || player?.playabilityStatus?.status || `Player HTTP ${playerResponse.status}`).slice(0, 180) }, { status: 502 });
+      const cacheKey = `${videoId}:${relayKind}`;
+      let cached = youtubeFormatCache.get(cacheKey);
+      if (!cached || cached.expiresAt <= Date.now()) {
+        const ios = clients[0];
+        const playerResponse = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+          method: 'POST',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(12000),
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': ios.ua,
+            'Origin': 'https://www.youtube.com',
+            'Referer': 'https://www.youtube.com/',
+            'X-YouTube-Client-Name': ios.header,
+            'X-YouTube-Client-Version': ios.version,
+          },
+          body: JSON.stringify({ videoId, context: { client: ios.client }, contentCheckOk: true, racyCheckOk: true }),
+        });
+        const player: any = await playerResponse.json().catch(() => ({}));
+        if (!playerResponse.ok || player?.playabilityStatus?.status !== 'OK') {
+          return NextResponse.json({ error: String(player?.playabilityStatus?.reason || player?.playabilityStatus?.status || `Player HTTP ${playerResponse.status}`).slice(0, 180) }, { status: 502 });
+        }
+        const formats = player?.streamingData?.adaptiveFormats || [];
+        const candidates = formats.filter((format: any) => typeof format.url === 'string' && String(format.mimeType || '').startsWith(relayKind === 'video' ? 'video/mp4' : 'audio/mp4'));
+        let format: any = null;
+        if (relayKind === 'video') {
+          format = candidates.filter((f: any) => String(f.mimeType).includes('avc1') && Number(f.height || 0) <= 1080).sort((a: any, b: any) => Number(b.height || 0) - Number(a.height || 0) || Number(b.bitrate || 0) - Number(a.bitrate || 0))[0];
+        } else {
+          format = candidates.filter((f: any) => String(f.mimeType).includes('mp4a.40.2')).sort((a: any, b: any) => Number(b.bitrate || 0) - Number(a.bitrate || 0))[0] || candidates[0];
+        }
+        if (!format?.url) return NextResponse.json({ error: `No supported ${relayKind} MP4 stream` }, { status: 422 });
+        cached = { format, expiresAt: Date.now() + 120000 };
+        youtubeFormatCache.set(cacheKey, cached);
       }
-      const formats = player?.streamingData?.adaptiveFormats || [];
-      const candidates = formats.filter((format: any) => typeof format.url === 'string' && String(format.mimeType || '').startsWith(relayKind === 'video' ? 'video/mp4' : 'audio/mp4'));
-      let format: any = null;
-      if (relayKind === 'video') {
-        format = candidates.filter((f: any) => String(f.mimeType).includes('avc1') && Number(f.height || 0) <= 1080).sort((a: any, b: any) => Number(b.height || 0) - Number(a.height || 0) || Number(b.bitrate || 0) - Number(a.bitrate || 0))[0];
-      } else {
-        format = candidates.filter((f: any) => String(f.mimeType).includes('mp4a.40.2')).sort((a: any, b: any) => Number(b.bitrate || 0) - Number(a.bitrate || 0))[0] || candidates[0];
-      }
-      if (!format?.url) return NextResponse.json({ error: `No supported ${relayKind} MP4 stream` }, { status: 422 });
+      const format = cached.format;
+
       const media = await fetch(format.url, { headers: { Range: range }, cache: 'no-store', signal: AbortSignal.timeout(45000) });
       if (media.status !== 206 || !media.body) {
         await media.body?.cancel();
