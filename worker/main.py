@@ -242,8 +242,9 @@ def download_youtube_via_vercel(video_id,destination):
  chunk_size=32*1024*1024
  max_size=2*1024*1024*1024
  def download_track(kind,target):
+  relay_url=VERCEL_YOUTUBE_RELAY_URL+("&" if "?" in VERCEL_YOUTUBE_RELAY_URL else "?")+f"videoId={video_id}&kind={kind}"
   headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes=0-{chunk_size-1}"}
-  with requests.get(f"{VERCEL_YOUTUBE_RELAY_URL}?videoId={video_id}&kind={kind}",headers=headers,stream=True,timeout=(15,60)) as response:
+  with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
    if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} first range HTTP {response.status_code}: {response.text[:180]}")
    content_range=response.headers.get("Content-Range","")
    match=re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)",content_range)
@@ -259,7 +260,7 @@ def download_youtube_via_vercel(video_id,destination):
   while start<total:
    end=min(total-1,start+chunk_size-1)
    headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes={start}-{end}"}
-   with requests.get(f"{VERCEL_YOUTUBE_RELAY_URL}?videoId={video_id}&kind={kind}",headers=headers,stream=True,timeout=(15,60)) as response:
+   with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
     if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} range HTTP {response.status_code}: {response.text[:180]}")
     expected=f"bytes {start}-{end}/{total}"
     if response.headers.get("Content-Range")!=expected: raise RuntimeError(f"Vercel relay {kind} returned an unexpected byte range.")
