@@ -5,6 +5,7 @@ export const maxDuration = 60;
 
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 const IOS_VERSION = process.env.YT_IOS_CLIENT_VERSION || '21.09.3';
+const streamCache = new Map<string, { format: any; expiresAt: number }>();
 
 async function getPlayer(videoId: string) {
   const response = await fetch(PLAYER_URL, {
@@ -74,14 +75,34 @@ export async function GET(request: Request) {
   }
 
   try {
-    const player = await getPlayer(videoId);
-    const format = selectFormat(player, kind);
-    if (!format?.url) return NextResponse.json({ error: `No supported ${kind} MP4 stream` }, { status: 422 });
-    const upstream = await fetch(format.url, {
+    const cacheKey = `${videoId}:${kind}`;
+    let cached = streamCache.get(cacheKey);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      const player = await getPlayer(videoId);
+      const format = selectFormat(player, kind);
+      if (!format?.url) return NextResponse.json({ error: `No supported ${kind} MP4 stream` }, { status: 422 });
+      cached = { format, expiresAt: Date.now() + 120000 };
+      streamCache.set(cacheKey, cached);
+    }
+    const format = cached.format;
+    let upstream = await fetch(format.url, {
       headers: { Range: range },
       cache: 'no-store',
       signal: AbortSignal.timeout(45000),
     });
+    if ((upstream.status === 403 || upstream.status === 410) && cached) {
+      await upstream.body?.cancel();
+      streamCache.delete(cacheKey);
+      const player = await getPlayer(videoId);
+      const refreshed = selectFormat(player, kind);
+      if (!refreshed?.url) return NextResponse.json({ error: `No refreshed ${kind} MP4 stream` }, { status: 422 });
+      streamCache.set(cacheKey, { format: refreshed, expiresAt: Date.now() + 120000 });
+      upstream = await fetch(refreshed.url, {
+        headers: { Range: range },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(45000),
+      });
+    }
     if (upstream.status !== 206 || !upstream.body) {
       await upstream.body?.cancel();
       return NextResponse.json({ error: `YouTube media range failed: HTTP ${upstream.status}` }, { status: 502 });
