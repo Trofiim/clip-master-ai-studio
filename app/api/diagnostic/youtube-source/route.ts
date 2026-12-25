@@ -60,7 +60,36 @@ export async function GET() {
     }
   }
 
-  return NextResponse.json({ videoId: VIDEO_ID, elapsedMs: Date.now() - started, results }, {
+  const relayTests = await Promise.all(['video', 'audio'].map(async (kind: string) => {
+    try {
+      const relayUrl = new URL('/api/youtube-relay', 'https://' + (process.env.VERCEL_URL || 'clip-master-ai-studio.vercel.app'));
+      relayUrl.searchParams.set('videoId', VIDEO_ID);
+      relayUrl.searchParams.set('kind', kind);
+      const response = await fetch(relayUrl.toString(), {
+        headers: {
+          'Authorization': 'Bearer ' + (process.env.RENDER_WORKER_SECRET || ''),
+          'Range': 'bytes=0-33554431',
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(55000),
+      });
+      const expected = Number(response.headers.get('content-length') || 0);
+      let received = 0;
+      if (response.body) {
+        const reader = response.body.getReader();
+        while (true) {
+          const part = await reader.read();
+          if (part.done) break;
+          received += part.value.byteLength;
+        }
+      }
+      return { kind, status: response.status, contentRange: response.headers.get('content-range'), expectedBytes: expected, receivedBytes: received };
+    } catch (error: any) {
+      return { kind, error: String(error?.message || error).slice(0, 180) };
+    }
+  }));
+
+  return NextResponse.json({ videoId: VIDEO_ID, elapsedMs: Date.now() - started, results, relayTests }, {
     headers: { 'Cache-Control': 'no-store' },
   });
 }
