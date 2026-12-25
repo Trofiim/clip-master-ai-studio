@@ -241,7 +241,7 @@ def download_youtube_video(youtube_url,destination):
  wait_for_pot_provider()
  # YouTube increasingly rejects datacenter IPs. Try independent player clients
  # rather than repeating the same player response with lower resolutions.
- clients=("tv","tv_samsung","android_vr","ios","web_safari","mweb","default")
+ clients=("mweb","web_safari","android_vr","default")
  variants=[
   ("480p","best[height<=480][ext=mp4]/best[height<=480]/worst[ext=mp4]/worst"),
   ("360p","best[height<=360][ext=mp4]/best[height<=360]/worst[ext=mp4]/worst"),
