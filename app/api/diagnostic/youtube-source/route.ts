@@ -42,7 +42,7 @@ export async function GET() {
         duration: p?.videoDetails?.lengthSeconds || null,
         captionTracks: (p?.captions?.playerCaptionsTracklistRenderer?.captionTracks || []).map((t: any) => ({ language: t.languageCode || null, kind: t.kind || 'manual', hasBaseUrl: Boolean(t.baseUrl) })),
         formats: (p?.streamingData?.formats || []).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
-        adaptiveFormats: (p?.streamingData?.adaptiveFormats || []).filter((f: any) => /^(video\\/mp4|audio\\/mp4)/.test(f.mimeType || '')).slice(0, 20).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, bitrate: f.bitrate, width: f.width || null, height: f.height || null, fps: f.fps || null, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
+        adaptiveFormats: (p?.streamingData?.adaptiveFormats || []).filter((f: any) => String(f.mimeType || '').startsWith('video/mp4') || String(f.mimeType || '').startsWith('audio/mp4')).slice(0, 20).map((f: any) => ({ itag: f.itag, mimeType: f.mimeType, bitrate: f.bitrate, width: f.width || null, height: f.height || null, fps: f.fps || null, contentLength: f.contentLength || null, hasUrl: Boolean(f.url), hasCipher: Boolean(f.signatureCipher || f.cipher) })),
         mediaRangeTests: await Promise.all(['video/mp4', 'audio/mp4'].map(async (kind: string) => {
           const format = (p?.streamingData?.adaptiveFormats || []).find((f: any) => String(f.mimeType || '').startsWith(kind) && f.url && (kind !== 'video/mp4' || Number(f.height || 0) >= 720));
           if (!format?.url) return { kind, available: false };
