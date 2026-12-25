@@ -665,104 +665,81 @@ function scoreCaptionSegment(rawText: string): number {
 function selectClipsFromTranscript(
   input: TranscriptSegment[],
   count: number,
-  preferredDuration: number
+  _preferredDuration: number
 ): Omit<SelectedClip, 'score'>[] {
-  const segments = input
-    .map((segment) => ({
-      text: String(segment.text || '').replace(/\s+/g, ' ').trim(),
-      start: Math.max(0, Number(segment.start_seconds) || 0),
-      duration: Math.max(0.25, Number(segment.duration_seconds) || 0.8),
-    }))
-    .filter((segment) => segment.text.length > 0)
-    .sort((a, b) => a.start - b.start);
-
+  const segments = input.map((segment) => ({
+    text: String(segment.text || '').replace(/\\s+/g, ' ').trim(),
+    start: Math.max(0, Number(segment.start_seconds) || 0),
+    duration: Math.max(0.25, Number(segment.duration_seconds) || 0.8),
+  })).filter((segment) => segment.text.length > 0).sort((a,b) => a.start-b.start);
   if (segments.length < 5) return [];
 
-  const target = Math.max(20, Math.min(120, preferredDuration));
-  const lengths = Array.from(new Set([30, 45, 60, 75, 90, 105, 120, target])).sort((a, b) => a - b);
-  const stride = Math.max(1, Math.floor(segments.length / 1800));
+  // Build sentence-sized editorial blocks first. Caption chunks are often
+  // fragments, so merge them until punctuation or a meaningful pause.
+  const sentences: Array<{start:number;end:number;text:string;score:number}> = [];
+  let current: typeof sentences[number] | null = null;
+  for (const segment of segments) {
+    const end = segment.start + segment.duration;
+    const gap = current ? segment.start - current.end : 0;
+    if (!current) current = {start:segment.start,end,text:segment.text,score:scoreCaptionSegment(segment.text)};
+    else {
+      current.end = Math.max(current.end,end);
+      current.text += ' ' + segment.text;
+      current.score += scoreCaptionSegment(segment.text);
+    }
+    const finished = /[.!?…][”"')\\]]?$/.test(segment.text.trim());
+    if (finished || gap > 1.8 || current.text.length > 520) {
+      sentences.push(current); current = null;
+    }
+  }
+  if (current) sentences.push(current);
+  if (!sentences.length) return [];
+
+  // Candidate boundaries are complete sentence groups. Durations are
+  // content-led: ordinary clips can be short or long; stories over 3 min
+  // are represented as consecutive, independently bounded parts.
   const candidates: SelectedClip[] = [];
   const seen = new Set<string>();
-
-  for (let i = 0; i < segments.length; i += stride) {
-    const start = segments[i].start;
-    for (const desiredLength of lengths) {
-      let j = i;
-      while (j < segments.length && segments[j].start < start + desiredLength) j++;
-      if (j <= i + 2) continue;
-      const last = segments[j - 1];
-      const end = last.start + last.duration;
-      const actualLength = end - start;
-      if (actualLength < 20 || actualLength > 123) continue;
-
-      const key = Math.round(start) + ':' + Math.round(end);
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      let totalScore = 0;
-      let openingScore = 0;
-      let wordCount = 0;
-      let strongestText = '';
-      let strongestScore = -1;
-      for (let k = i; k < j; k++) {
-        const segmentScore = scoreCaptionSegment(segments[k].text);
-        totalScore += segmentScore;
-        if (segments[k].start - start <= 8) openingScore += segmentScore;
-        wordCount += (segments[k].text.match(/[а-яёa-z0-9]{2,}/gi) || []).length;
-        if (segmentScore > strongestScore) {
-          strongestScore = segmentScore;
-          strongestText = segments[k].text;
-        }
-      }
-
-      const density = Math.min(3, (wordCount / Math.max(1, actualLength / 30)) * 0.08);
-      const endingBonus = /[.!?…][”"')\]]?$/.test(last.text.trim()) ? 0.7 : 0;
-      const durationPenalty = Math.abs(actualLength - target) / 120 * 0.12;
-      const score = totalScore / Math.sqrt(Math.max(1, actualLength / 30))
-        + openingScore * 0.32 + density + endingBonus - durationPenalty;
-      const opening = segments.slice(i, Math.min(j, i + 5)).map((item) => item.text).join(' ').slice(0, 220);
-      const titleSource = strongestText || opening;
-      const title = titleSource.replace(/[.!?…]+$/g, '').slice(0, 88).trim() || 'Сильный момент';
-      const reason = 'Выразительный фрагмент по содержанию, с заметной зацепкой в начале и естественным завершением.';
+  const maxPart = 178;
+  for (let i=0;i<sentences.length;i++) {
+    for (let j=i;j<sentences.length;j++) {
+      const first=sentences[i], last=sentences[j];
+      const duration=last.end-first.start;
+      if (duration>maxPart) break;
+      if (duration<22) continue;
+      const group=sentences.slice(i,j+1);
+      const text=group.map(x=>x.text).join(' ');
+      if (text.length<100) continue;
+      const lastText=last.text.trim();
+      const complete=/[.!?…][”"')\\]]?$/.test(lastText);
+      const opening=group.slice(0,Math.min(3,group.length)).map(x=>x.text).join(' ');
+      const avg=group.reduce((sum,x)=>sum+x.score,0)/Math.sqrt(Math.max(1,duration/30));
+      const openingScore=group.slice(0,3).reduce((sum,x)=>sum+x.score,0)*0.18;
+      const closure=complete?1.1:-2.2;
+      const contextPenalty=/^(и |но |потому что|поэтому|что |это |вот )/i.test(first.text)?1.5:0;
+      const score=avg+openingScore+closure-contextPenalty;
+      if (score<5) continue;
+      const key=Math.round(first.start)+':'+Math.round(last.end);
+      if(seen.has(key)) continue; seen.add(key);
+      const titleSource=group.slice(0,5).sort((x,y)=>y.score-x.score)[0]?.text||opening;
       candidates.push({
-        start_seconds: Number(start.toFixed(2)),
-        end_seconds: Number(end.toFixed(2)),
-        title,
-        hook: opening || title,
-        reason,
-        score,
+        start_seconds:Number(first.start.toFixed(2)),
+        end_seconds:Number(last.end.toFixed(2)),
+        title:titleSource.replace(/[.!?…]+$/g,'').slice(0,88).trim()||'Сильный момент',
+        hook:opening.slice(0,220),
+        reason:'Законченный смысловой фрагмент с контекстом и естественной границей.',
+        score
       });
     }
   }
-
-  candidates.sort((a, b) => b.score - a.score);
-  const selected: SelectedClip[] = [];
-  for (const candidate of candidates) {
-    if (selected.length >= count) break;
-    const separated = selected.every((item) =>
-      candidate.end_seconds + 8 <= item.start_seconds ||
-      candidate.start_seconds >= item.end_seconds + 8
-    );
-    if (separated) selected.push(candidate);
+  candidates.sort((x,y)=>y.score-x.score);
+  const selected: SelectedClip[]=[];
+  for(const candidate of candidates) {
+    if(selected.length>=count) break;
+    const separated=selected.every(x=>candidate.end_seconds+12<=x.start_seconds||candidate.start_seconds>=x.end_seconds+12);
+    if(separated) selected.push(candidate);
   }
-  if (selected.length < count) {
-    for (const candidate of candidates) {
-      if (selected.length >= count) break;
-      if (!selected.some((item) =>
-        item.start_seconds === candidate.start_seconds &&
-        item.end_seconds === candidate.end_seconds
-      )) selected.push(candidate);
-    }
-  }
-  return selected
-    .sort((a, b) => a.start_seconds - b.start_seconds)
-    .map((clip) => ({
-      start_seconds: clip.start_seconds,
-      end_seconds: clip.end_seconds,
-      title: clip.title,
-      hook: clip.hook,
-      reason: clip.reason,
-    }));
+  return selected.sort((x,y)=>x.start_seconds-y.start_seconds).map(({score,...clip})=>clip);
 }
 
 export async function POST(req: Request) {
@@ -792,7 +769,7 @@ export async function POST(req: Request) {
     }
     const user = authData.user;
     const count = Math.max(1, Math.min(20, Number(body.count) || 5));
-    const duration = Math.max(15, Math.min(90, Number(body.duration) || 30));
+    const duration = Math.max(15, Math.min(90, Number(body.duration) || 30)); // retained for backwards-compatible UI; editorial selection is content-led.
     const ratio = ['9:16','1:1','16:9'].includes(String(body.ratio)) ? String(body.ratio) : '9:16';
     const style = String(body.style || 'Динамичный').slice(0, 80);
 
@@ -843,7 +820,7 @@ export async function POST(req: Request) {
         duration_seconds: Math.max(0, Number(segment.duration_seconds) || 0),
       })),
       sourceStatus: 'queued_for_youtube_import',
-      selectionMethod: 'local-editorial-scoring-v1',
+      selectionMethod: 'sentence-boundary-content-led-v2',\n      durationPolicy: 'variable-content-led; long stories split into sequential parts',
       analysisCompletedAt: new Date().toISOString(),
       clipCount: selectedClips.length,
       _worker_youtube_url: url,
