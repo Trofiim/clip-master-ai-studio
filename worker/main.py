@@ -256,7 +256,7 @@ def download_youtube_video(youtube_url,destination):
    "--socket-timeout","15","--retries","2","--fragment-retries","2",
    "--max-filesize","490M","--merge-output-format","mp4",
    "-f",format_selector,
-   "--extractor-args","youtube:player-client=mweb,tv,web_safari;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
+   "--extractor-args","youtube:player-client=default;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
    "--remote-components","ejs:github",
    "-o",str(candidate),youtube_url
   ]
