@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   const sourceUrl = 'https://cdn.creativeclaw.co/u/f21273d5/videos/3875ce30-03df-411e-b9ac-945efae11340.mp4';
 
   try {
-    const response = await fetch(worker.replace(/\\/+$/, '') + '/import', {
+    const response = await fetch(worker.replace(/\/+$/, '') + '/import', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
