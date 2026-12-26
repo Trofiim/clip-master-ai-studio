@@ -1013,6 +1013,14 @@ def render(payload:RenderRequest,background_tasks:BackgroundTasks,x_worker_secre
  background_tasks.add_task(run_render_guarded,payload.job_id)
  return {"job_id":payload.job_id,"status":"accepted"}
 
+def run_import_guarded(job_id,source_url):
+ try:
+  run_import(job_id,source_url)
+ finally:
+  with _worker_lock:
+   _worker_active.discard(job_id)
+
+
 @app.post("/import")
 def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker_secret:str=Header(default="")):
  if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET: raise HTTPException(status_code=401,detail="Unauthorized")
@@ -1029,7 +1037,7 @@ def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker
  except Exception:
   with _worker_lock: _worker_active.discard(payload.job_id)
   raise
- background_tasks.add_task(run_oneoff_import_guarded,payload.job_id,payload.source_url)
+ background_tasks.add_task(run_import_guarded,payload.job_id,payload.source_url)
  return {"job_id":payload.job_id,"status":"accepted"}
 
 @app.post("/youtube")
