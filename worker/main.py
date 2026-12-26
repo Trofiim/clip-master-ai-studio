@@ -237,7 +237,8 @@ def run_bounded_command(command,timeout):
 
 def download_youtube_via_vercel(video_id,destination):
  if not VERCEL_YOUTUBE_RELAY_URL or not WORKER_SECRET:
-  raise RuntimeError("Vercel YouTube relay is not configured.") if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
+  raise RuntimeError("Vercel YouTube relay is not configured.")
+ if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
   raise RuntimeError("Invalid YouTube video ID for relay.")
  max_size=2*1024*1024*1024
  def download_track(kind,target):
