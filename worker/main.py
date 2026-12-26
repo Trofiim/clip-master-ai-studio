@@ -257,8 +257,7 @@ def download_youtube_via_vercel(video_id,destination):
      if block: out.write(block); received+=len(block)
    if received!=int(match.group(2))+1: raise RuntimeError(f"Incomplete first {kind} range.")
   start=received
-  while start<total:
-   end=min(total-1,start+chunk_size-1)
+  while start<total:   end=min(total-1,start+chunk_size-1)
    headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes={start}-{end}"}
    with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
     if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} range HTTP {response.status_code}: {response.text[:180]}")
@@ -303,7 +302,11 @@ def download_youtube_video(youtube_url,destination):
   download_youtube_via_vercel(str(video_id),destination)
   return destination
  except Exception as relay_error:
-  print("Vercel YouTube relay failed: "+str(relay_error)[:1000],flush=True)
+  relay_detail=str(relay_error)
+  print("Vercel YouTube relay failed: "+relay_detail[:1000],flush=True)
+  relay_lower=relay_detail.lower()
+  if any(marker in relay_lower for marker in ("login_required","sign in to confirm","войдите в аккаунт","confirm you are not a bot","http 403")):
+   raise RuntimeError("YOUTUBE_ACCESS_BLOCKED: YouTube требует подтверждение входа и блокирует облачный IP. Автоматический повтор на том же сервере остановлен.")
  wait_for_pot_provider()
  # YouTube increasingly rejects datacenter IPs. Try independent player clients
  # rather than repeating the same player response with lower resolutions.
@@ -517,8 +520,7 @@ def resolve_vk_stream_url(alternate_url):
     raise RuntimeError("Неожиданный CDN-хост VK.")
    headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Range":"bytes=0-1023"}
    for byte_range in ("bytes=0-1023","bytes=1048576-1049599"):
-    range_headers=dict(headers_vk)
-    range_headers["Range"]=byte_range
+    range_headers=dict(headers_vk)    range_headers["Range"]=byte_range
     with requests.get(stream_url,headers=range_headers,stream=True,timeout=(15,30)) as response:
      if response.status_code not in (200,206):
       raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code)+" на "+byte_range)
@@ -777,8 +779,7 @@ def validate_rendered_mp4(path,expected_duration,ratio):
    capture_output=True,text=True,timeout=30
   )
   if probe.returncode!=0:
-   return "ffprobe не смог прочитать MP4: "+(probe.stderr or "неизвестная ошибка")[-500:]
-  data=json.loads(probe.stdout or "{}")
+   return "ffprobe не смог прочитать MP4: "+(probe.stderr or "неизвестная ошибка")[-500:]  data=json.loads(probe.stdout or "{}")
   video=next((stream for stream in data.get("streams",[]) if stream.get("codec_type")=="video"),None)
   if not video:
    return "В MP4 отсутствует видеодорожка."
