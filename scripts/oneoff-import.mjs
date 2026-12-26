@@ -26,5 +26,5 @@ if (response.status === 409) {
   console.error('ClipMaster one-off import rejected:', response.status, payload);
   process.exit(1);
 } else {
-  console.log('ClipMaster one-off import accepted:', payload);
+  console.log('ClipMaster direct MP4 import accepted:', payload);
 }
