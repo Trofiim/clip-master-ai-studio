@@ -740,17 +740,17 @@ def run_import(job_id,source_url):
   with tempfile.TemporaryDirectory(prefix="clipmaster-import-") as tmp:
    source=Path(tmp)/"source-video"
    fetch_authorized_video(source_url,str(source))
-   storage_path=f"{user_id}/{job_id}/source-upload.mp4"
-   upload(storage_path,source)
-  clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=20")
-  if clips:
-   # When clip selections already exist, continue straight into FFmpeg.
-   # This enables one-step cloud import + render from a trusted direct MP4 URL.
-   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
-   run_render(job_id)
-  else:
-   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
-  # Without preselected clips, the editor can still review the source before rendering.
+   clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=20")
+   if clips:
+    # Render selected clips directly from the temporary local source.
+    # This avoids the Supabase single-object upload limit for large originals.
+    patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":None,"source_drive_file_id":None,"status":"processing","error_message":None})
+    run_render(job_id,source)
+   else:
+    # Keep the source in cloud storage only when the editor needs to review it first.
+    storage_path=f"{user_id}/{job_id}/source-upload.mp4"
+    upload(storage_path,source)
+    patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception: pass
