@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "prebuild": "node scripts/oneoff-import.mjs"
   },
   "dependencies": {
     "next": "15.5.29",
