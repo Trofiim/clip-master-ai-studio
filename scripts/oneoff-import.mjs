@@ -26,5 +26,5 @@ if (response.status === 409) {
   console.error('ClipMaster one-off import rejected:', response.status, payload);
   process.exit(1);
 } else {
-  console.log('ClipMaster no-overlay rerender accepted:', payload);
+  console.log('ClipMaster resume remaining clips accepted:', payload);
 }
