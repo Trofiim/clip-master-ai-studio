@@ -237,8 +237,7 @@ def run_bounded_command(command,timeout):
 
 def download_youtube_via_vercel(video_id,destination):
  if not VERCEL_YOUTUBE_RELAY_URL or not WORKER_SECRET:
-  raise RuntimeError("Vercel YouTube relay is not configured.")
- if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
+  raise RuntimeError("Vercel YouTube relay is not configured.") if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
   raise RuntimeError("Invalid YouTube video ID for relay.")
  max_size=2*1024*1024*1024
  def download_track(kind,target):
@@ -477,8 +476,7 @@ def download_invidious_video(youtube_url,destination):
      size=candidate.stat().st_size if candidate.exists() else 0
      if 1024<=size<=500*1024*1024:
       candidate.replace(destination)
-      print(f"Invidious fallback downloaded {video_id} from {instance_host} at {height}p: {size} bytes",flush=True)
-      return destination
+      print(f"Invidious fallback downloaded {video_id} from {instance_host} at {height}p: {size} bytes",flush=True)      return destination
      candidate.unlink(missing_ok=True)
      errors.append(instance_host+": файл пустой или превышает 500 МБ")
     except Exception as stream_error:
@@ -639,6 +637,8 @@ def download_alternate_video(alternate_url,destination):
  raise RuntimeError("Не удалось скачать резервную копию VK в допустимом размере. "+" | ".join(errors)[-1000:])
 
 def run_youtube_import(job_id,youtube_url):
+ # One bounded attempt only. YouTube blocks datacenter IPs with LOGIN_REQUIRED;
+ # don't fan out to third-party mirrors or repeat the same blocked request.
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
   if not jobs or jobs[0].get("status")!="processing": return
@@ -648,67 +648,28 @@ def run_youtube_import(job_id,youtube_url):
   if not isinstance(metadata,dict): metadata={}
   storage_path=job.get("source_storage_path")
   if not storage_path:
-   parsed_youtube=urlparse(youtube_url)
-   query_youtube=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed_youtube.query)
-   video_id=(query_youtube.get("v") or [parsed_youtube.path.rstrip("/").split("/")[-1]])[0]
-   alternate_url=metadata.get("_worker_alt_source_url") or ALTERNATE_SOURCE_MAP.get(str(video_id))
-   if alternate_url:
-    stream_url=metadata.get("_worker_vk_stream_url") or resolve_vk_stream_url(str(alternate_url))
-    metadata["_worker_source_method"]="vk_local_download"
-    metadata.pop("_worker_vk_stream_url",None)
-    metadata.pop("_worker_hls_url",None)
-    metadata.pop("_worker_youtube_url",None)
-    patch(f"video_jobs?id=eq.{job_id}",{"status":"processing","metadata":metadata,"error_message":None})
-    with tempfile.TemporaryDirectory(prefix="clipmaster-vk-source-") as tmp:
-     source=Path(tmp)/"source-video.mp4"
-     download_vk_direct(stream_url,source)
-     run_render(job_id,source_override=str(source))
-    return
-  hls_url=metadata.get("_worker_hls_url")
-  if hls_url:
-   parsed_hls=safe_public_url(str(hls_url))
-   hls_host=(parsed_hls.hostname or "").lower()
-   if hls_host!="yt.chocolatemoo53.com" and not hls_host.endswith(".googlevideo.com"):
-    raise RuntimeError("Недопустимый хост прямого видеопотока.")
-   metadata.pop("_worker_youtube_url",None)
-   metadata["_worker_source_method"]="invidious_hls"
-   patch(f"video_jobs?id=eq.{job_id}",{"status":"processing","metadata":metadata,"error_message":None})
-   run_render(job_id)
-   return
-  # Primary path: self-hosted yt-dlp + EJS + BgUtils PO-token provider.
-  # Tunelio remains an optional fallback only when explicitly configured.
-  if not storage_path:
    with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
     source=Path(tmp)/"source-video.mp4"
     try:
      download_youtube_video(youtube_url,source)
-    except Exception as yt_error:
-     print("YouTube yt-dlp import failed: "+str(yt_error)[:1800],flush=True)
-     metadata=job.get("metadata") or {}
-     if not isinstance(metadata,dict): metadata={}
-     parsed_youtube=urlparse(youtube_url)
-     query_youtube=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed_youtube.query)
-     video_id=(query_youtube.get("v") or [parsed_youtube.path.rstrip("/").split("/")[-1]])[0]
-     alternate_url=metadata.get("_worker_alt_source_url") or ALTERNATE_SOURCE_MAP.get(str(video_id))
-     alternate_error=None
-     if alternate_url:
-      try:
-       download_alternate_video(str(alternate_url),source)
-      except Exception as alt_error:
-       alternate_error=alt_error
-       print("Alternate-source fallback failed: "+str(alt_error)[:1800],flush=True)
-     if not source.exists() or source.stat().st_size<1024:
-      try:
-       download_invidious_video(youtube_url,source)
-      except Exception as invidious_error:
-       print("Invidious fallback failed: "+str(invidious_error)[:1800],flush=True)
-       try:
-        download_piped_video(youtube_url,source)
-       except Exception as piped_error:
-        print("Piped fallback failed: "+str(piped_error)[:1800],flush=True)
-        raise RuntimeError("Не удалось скачать видео через yt-dlp, резервный источник, Invidious и Piped. yt-dlp: "+str(yt_error)[:300]+" | alternate: "+str(alternate_error or "не задан")[:300]+" | Invidious: "+str(invidious_error)[:300]+" | Piped: "+str(piped_error)[:300])
-    # Keep large sources on the worker disk for this render instead of rejecting them
-    # at the 520 MiB Supabase multipart-storage ceiling. Finished clips are persisted.
+    except Exception as source_error:
+     detail=str(source_error)
+     lowered=detail.lower()
+     blocked=any(marker in lowered for marker in (
+      "login_required","sign in to confirm","confirm you are not a bot",
+      "confirm you’re not a bot","http 403","youtube_access_blocked"
+     ))
+     if blocked:
+      metadata["_worker_import_state"]="blocked_by_youtube_cloud_access"
+      metadata["_worker_source_provider"]="youtube"
+      metadata.pop("_worker_youtube_url",None)
+      patch(f"video_jobs?id=eq.{job_id}",{
+       "status":"awaiting_source",
+       "metadata":metadata,
+       "error_message":"YouTube блокирует загрузку с облачного IP (403 / LOGIN_REQUIRED). Автоматические повторы и сторонние зеркала отключены. Для рендера нужен разрешённый прямой URL видеофайла; расшифровка и таймкоды могут быть получены отдельно."
+      })
+      return
+     raise
     source_size=source.stat().st_size
     clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=1")
     if not clips:
@@ -717,7 +678,7 @@ def run_youtube_import(job_id,youtube_url):
       metadata.pop("_worker_youtube_url",None)
       patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","metadata":metadata,"error_message":None})
       return
-     raise RuntimeError("Исходник больше 520 МБ, а для сохранения без нарезки требуется отдельное хранилище. Сначала выберите фрагменты.")
+     raise RuntimeError("Исходник больше 520 МБ; требуется отдельное хранилище.")
     metadata.pop("_worker_youtube_url",None)
     metadata["_worker_source_size_bytes"]=source_size
     metadata["_worker_source_retention"]="temporary_render_only" if source_size>520*1024*1024 else "cloud_manifest"
@@ -957,8 +918,7 @@ def run_render(job_id,source_override=None):
        else:
         lines.append(current)
         current=word
-      if current: lines.append(current)
-      if len(lines)>2:
+      if current: lines.append(current)      if len(lines)>2:
        midpoint=(len(words)+1)//2
        lines=[" ".join(words[:midpoint])," ".join(words[midpoint:])]
       return "\n".join(lines[:2])
