@@ -6,7 +6,7 @@ if (!worker || !secret) {
   process.exit(1);
 }
 
-const response = await fetch(worker.replace(/\\/+$/, '') + '/import', {
+const response = await fetch(worker.replace(/\/+$/, '') + '/import', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
