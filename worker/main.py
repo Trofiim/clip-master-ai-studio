@@ -918,10 +918,8 @@ def run_render(job_id,source_override=None):
       part_number=int(part_info.get("part") or 0)
       if part_number>0:
        continuation_text=(f"ЧАСТЬ {part_number} • ПРОДОЛЖЕНИЕ В СЛЕДУЮЩЕЙ ЧАСТИ" if part_info.get("has_next") else f"ЧАСТЬ {part_number} • ЗАВЕРШЕНИЕ ИСТОРИИ")
-      else:
-       continuation_text="ПРОДОЛЖЕНИЕ В СЛЕДУЮЩЕЙ ЧАСТИ"
-      selected.append((0.0,min(3.2,duration),continuation_text))
-      selected.sort(key=lambda item:item[0])
+       selected.append((0.0,min(3.2,duration),continuation_text))
+       selected.sort(key=lambda item:item[0])
      import re,textwrap
      subtitle_file=root/(clip["id"]+".ass")
      def ass_time(value):
