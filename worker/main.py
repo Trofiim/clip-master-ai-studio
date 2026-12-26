@@ -258,7 +258,8 @@ def download_youtube_via_vercel(video_id,destination):
      if block: out.write(block); received+=len(block)
    if received!=int(match.group(2))+1: raise RuntimeError(f"Incomplete first {kind} range.")
   start=received
-  while start<total:   end=min(total-1,start+chunk_size-1)
+  while start<total:
+   end=min(total-1,start+chunk_size-1)
    headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes={start}-{end}"}
    with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
     if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} range HTTP {response.status_code}: {response.text[:180]}")
@@ -480,7 +481,8 @@ def download_invidious_video(youtube_url,destination):
      size=candidate.stat().st_size if candidate.exists() else 0
      if 1024<=size<=500*1024*1024:
       candidate.replace(destination)
-      print(f"Invidious fallback downloaded {video_id} from {instance_host} at {height}p: {size} bytes",flush=True)      return destination
+      print(f"Invidious fallback downloaded {video_id} from {instance_host} at {height}p: {size} bytes",flush=True)
+      return destination
      candidate.unlink(missing_ok=True)
      errors.append(instance_host+": файл пустой или превышает 500 МБ")
     except Exception as stream_error:
@@ -521,7 +523,8 @@ def resolve_vk_stream_url(alternate_url):
     raise RuntimeError("Неожиданный CDN-хост VK.")
    headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Range":"bytes=0-1023"}
    for byte_range in ("bytes=0-1023","bytes=1048576-1049599"):
-    range_headers=dict(headers_vk)    range_headers["Range"]=byte_range
+    range_headers=dict(headers_vk)
+    range_headers["Range"]=byte_range
     with requests.get(stream_url,headers=range_headers,stream=True,timeout=(15,30)) as response:
      if response.status_code not in (200,206):
       raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code)+" на "+byte_range)
@@ -780,7 +783,8 @@ def validate_rendered_mp4(path,expected_duration,ratio):
    capture_output=True,text=True,timeout=30
   )
   if probe.returncode!=0:
-   return "ffprobe не смог прочитать MP4: "+(probe.stderr or "неизвестная ошибка")[-500:]  data=json.loads(probe.stdout or "{}")
+   return "ffprobe не смог прочитать MP4: "+(probe.stderr or "неизвестная ошибка")[-500:]
+  data=json.loads(probe.stdout or "{}")
   video=next((stream for stream in data.get("streams",[]) if stream.get("codec_type")=="video"),None)
   if not video:
    return "В MP4 отсутствует видеодорожка."
@@ -920,7 +924,8 @@ def run_render(job_id,source_override=None):
        else:
         lines.append(current)
         current=word
-      if current: lines.append(current)      if len(lines)>2:
+      if current: lines.append(current)
+      if len(lines)>2:
        midpoint=(len(words)+1)//2
        lines=[" ".join(words[:midpoint])," ".join(words[midpoint:])]
       return "\n".join(lines[:2])
