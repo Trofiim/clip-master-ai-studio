@@ -1023,8 +1023,15 @@ def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker
  if not jobs: raise HTTPException(status_code=404,detail="Job not found")
  if jobs[0].get("status") not in ("awaiting_source","failed"): raise HTTPException(status_code=409,detail="Job is not awaiting a source")
  safe_public_url(payload.source_url)
- patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None})
- background_tasks.add_task(run_import,payload.job_id,payload.source_url)
+ with _worker_lock:
+  if payload.job_id in _worker_active: raise HTTPException(status_code=409,detail="Job is already active")
+  _worker_active.add(payload.job_id)
+ try:
+  patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None})
+ except Exception:
+  with _worker_lock: _worker_active.discard(payload.job_id)
+  raise
+ background_tasks.add_task(run_oneoff_import_guarded,payload.job_id,payload.source_url)
  return {"job_id":payload.job_id,"status":"accepted"}
 
 @app.post("/youtube")
