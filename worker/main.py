@@ -138,10 +138,11 @@ def upload_source_in_parts(source,user_id,job_id):
  upload_manifest(manifest_path,{"version":1,"size":size,"chunks":chunks})
  return manifest_path
 def video_filter(ratio):
- # 720p output keeps peak memory within Render's 512 MiB free-instance limit.
- if ratio=="9:16":return "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2"
- if ratio=="1:1":return "scale=720:720:force_original_aspect_ratio=decrease,pad=720:720:(ow-iw)/2:(oh-ih)/2"
- return "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2"
+ # Fill the target canvas instead of adding black bars. The center crop keeps
+ # the 9:16 frame native-sized and bounded for Render's 512 MiB free instance.
+ if ratio=="9:16":return "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280"
+ if ratio=="1:1":return "scale=720:720:force_original_aspect_ratio=increase,crop=720:720"
+ return "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
 
 def safe_public_url(raw):
  try:
@@ -741,8 +742,15 @@ def run_import(job_id,source_url):
    fetch_authorized_video(source_url,str(source))
    storage_path=f"{user_id}/{job_id}/source-upload.mp4"
    upload(storage_path,source)
-  patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
-  # Source import is complete. Rendering starts only after the user saves clip selections.
+  clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=20")
+  if clips:
+   # When clip selections already exist, continue straight into FFmpeg.
+   # This enables one-step cloud import + render from a trusted direct MP4 URL.
+   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","error_message":None})
+   run_render(job_id)
+  else:
+   patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
+  # Without preselected clips, the editor can still review the source before rendering.
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception: pass
