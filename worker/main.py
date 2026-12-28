@@ -233,13 +233,13 @@ def run_import(job_id,source_url):
    if clips:
     # Render selected clips directly from the temporary local source.
     # This avoids the Supabase single-object upload limit for large originals.
-    patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":None,"source_drive_file_id":None,"status":"processing","error_message":None})
+    patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":None,"status":"processing","error_message":None})
     run_render(job_id,source)
    else:
     # Keep the source in cloud storage only when the editor needs to review it first.
     storage_path=f"{user_id}/{job_id}/source-upload.mp4"
     upload(storage_path,source)
-    patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","error_message":None})
+    patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"status":"awaiting_source","error_message":None})
  except Exception as exc:
   try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
   except Exception: pass
@@ -340,7 +340,7 @@ def validate_rendered_mp4(path,expected_duration,ratio):
 
 def run_render(job_id,source_override=None):
  try:
-  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
+  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,metadata")
   if not jobs:return
   job=jobs[0];src=job.get("source_storage_path")
   metadata=job.get("metadata") or {}
