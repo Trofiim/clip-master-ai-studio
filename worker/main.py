@@ -2,7 +2,6 @@ import os,tempfile,subprocess,json,socket,ipaddress,re,signal
 from urllib.parse import urlparse
 from pathlib import Path
 import requests
-import gdown
 from fastapi import FastAPI,Header,HTTPException,BackgroundTasks
 from pydantic import BaseModel
 SUPABASE_URL=os.environ.get("SUPABASE_URL","").rstrip("/")
@@ -260,7 +259,7 @@ def keep_worker_awake(stop_event):
 def recover_pending_jobs():
  while True:
   try:
-   jobs=get("video_jobs?status=eq.processing&select=id,user_id,status,source_url,source_storage_path,source_drive_file_id,metadata&order=created_at.asc&limit=10")
+   jobs=get("video_jobs?status=eq.processing&select=id,user_id,status,source_url,source_storage_path,metadata&order=created_at.asc&limit=10")
    for job in jobs:
     job_id=job.get("id")
     if not job_id: continue
@@ -279,7 +278,7 @@ def recover_pending_jobs():
      metadata["_worker_attempts"]=attempts+1
      patch(f"video_jobs?id=eq.{job_id}",{"metadata":metadata})
      youtube_url=metadata.get("_worker_youtube_url") or job.get("source_url") or ""
-     if job.get("source_storage_path") or job.get("source_drive_file_id"):
+     if job.get("source_storage_path"):
       run_render(job_id)
      else:
       metadata["_worker_import_state"]="awaiting_authorized_source"
@@ -343,10 +342,10 @@ def run_render(job_id,source_override=None):
  try:
   jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,aspect_ratio,source_storage_path,source_drive_file_id,metadata")
   if not jobs:return
-  job=jobs[0];src=job.get("source_storage_path");drive_id=job.get("source_drive_file_id")
+  job=jobs[0];src=job.get("source_storage_path")
   metadata=job.get("metadata") or {}
   if not isinstance(metadata,dict): metadata={}
-  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or source_override):
+  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or source_override):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
   clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,clip_index,start_seconds,end_seconds,status,storage_path&order=clip_index.asc")
   if not clips:
@@ -357,10 +356,6 @@ def run_render(job_id,source_override=None):
     source=Path(source_override)
     if not source.exists() or source.stat().st_size<1024:
      raise RuntimeError("Локальный исходник VK не найден или пуст.")
-   elif drive_id:
-    downloaded=gdown.download(id=drive_id,output=str(source),quiet=True,fuzzy=True)
-    if not downloaded or not source.exists() or source.stat().st_size==0: raise RuntimeError("Не удалось получить видео из Google Drive. Проверьте доступ «Все, у кого есть ссылка — Читатель».")
-    if source.stat().st_size>500*1024*1024: raise RuntimeError("Видео из Google Drive превышает лимит 500 МБ.")
    else: download_source(src,source)
    ready=sum(1 for clip in clips if clip.get("user_id")==job["user_id"] and clip.get("status")=="ready" and clip.get("storage_path"))
    for clip in clips:
