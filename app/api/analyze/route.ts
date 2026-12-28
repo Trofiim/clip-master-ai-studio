@@ -898,7 +898,7 @@ export async function POST(req: Request) {
         start_seconds: Math.max(0, Number(segment.start_seconds) || 0),
         duration_seconds: Math.max(0, Number(segment.duration_seconds) || 0),
       })),
-      sourceStatus: 'queued_for_youtube_import',
+      sourceStatus: 'awaiting_authorized_source',
       selectionMethod: 'sentence-boundary-content-led-v3',
       durationPolicy: 'variable-content-led; long stories split into sequential parts',
       analysisCompletedAt: new Date().toISOString(),
@@ -906,8 +906,6 @@ export async function POST(req: Request) {
         ? [[String(index + 1), { part: clip.seriesPart, parts: clip.seriesTotal, has_next: Boolean(clip.hasNext), series_id: clip.seriesId }]]
         : [])),
       clipCount: selectedClips.length,
-      _worker_youtube_url: url,
-      _worker_attempts: 0,
     };
 
     const { error: clipSaveError } = await supabase.from('clips').insert(
@@ -934,10 +932,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: 'Не удалось сохранить выбранные фрагменты.', jobId: job.id }, { status: 500 });
     }
 
-    // The database trigger wakes the Render worker. Its durable recovery loop
-    // picks up this processing job even if the user closes the browser.
+    // Keep the plan durable, but do not wake the media worker until an authorized source file exists.
     const { error: updateError } = await supabase.from('video_jobs').update({
-      status: 'processing',
+      status: 'awaiting_source',
       transcript_language: transcript.language,
       transcript_source: transcript.source,
       metadata,
@@ -950,10 +947,10 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json({
-      message: 'Субтитры получены через ' + transcript.source + '. Фрагменты выбраны локальным алгоритмом без AI Horde и отправлены на облачную обработку.',
+      message: 'Таймкоды выбраны и сохранены в облаке. Для создания MP4 требуется разрешённый исходный видеофайл; автоматический импорт видеопотока YouTube отключён.',
       jobId: job.id,
       videoId: id,
-      status: 'processing',
+      status: 'awaiting_source',
       analysisPending: false,
       transcriptSegments: transcript.segments.length,
       subtitleLanguage: transcript.language,
