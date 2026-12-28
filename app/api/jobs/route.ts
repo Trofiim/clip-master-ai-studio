@@ -202,65 +202,6 @@ export async function GET(req: Request) {
       },
     }).eq('id', job.id);
 
-    // Start the cloud YouTube import as soon as AI has saved the clip timecodes.
-    // If worker configuration/network is unavailable, the existing manual button remains available.
-    const workerUrl = process.env.RENDER_WORKER_URL;
-    const workerSecret = process.env.RENDER_WORKER_SECRET;
-    if (workerUrl && workerSecret) {
-      try {
-        const importResponse = await fetch(workerUrl.replace(/\/+$/, '') + '/youtube', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Worker-Secret': workerSecret },
-          body: JSON.stringify({ job_id: job.id, youtube_url: job.source_url }),
-          signal: AbortSignal.timeout(20000),
-        });
-        if (!importResponse.ok) {
-          console.error('ClipMaster automatic YouTube import rejected:', importResponse.status);
-        }
-      } catch (importError) {
-        console.error('ClipMaster automatic YouTube import failed:', importError);
-      }
-    }
-  }));
-
-  // Retry YouTube imports that were left awaiting_source after a cold-start/network timeout.
-  // The worker accepts this state and changes it to processing only after it receives the request.
-  const waitingForYoutubeImport = (initialJobs || []).filter((job: any) => {
-    if (job.status !== 'awaiting_source' || job.source_type !== 'youtube' || job.source_storage_path) return false;
-    if (!Array.isArray(job.clips) || job.clips.length === 0) return false;
-    const lastAttempt = Date.parse(String(job.metadata?._workerImportLastAttemptAt || ''));
-    return !Number.isFinite(lastAttempt) || Date.now() - lastAttempt >= 30000;
-  }).slice(0, 4);
-
-  await Promise.all(waitingForYoutubeImport.map(async (job: any) => {
-    const workerUrl = process.env.RENDER_WORKER_URL;
-    const workerSecret = process.env.RENDER_WORKER_SECRET;
-    if (!workerUrl || !workerSecret) return;
-
-    const metadata = { ...(job.metadata || {}), _workerImportLastAttemptAt: new Date().toISOString() };
-    const { error: markError } = await supabase.from('video_jobs')
-      .update({ metadata })
-      .eq('id', job.id)
-      .eq('user_id', authData.user.id)
-      .eq('status', 'awaiting_source');
-    if (markError) {
-      console.error('ClipMaster YouTube retry marker failed:', markError);
-      return;
-    }
-
-    try {
-      const response = await fetch(workerUrl.replace(/\/+$/, '') + '/youtube', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Worker-Secret': workerSecret },
-        body: JSON.stringify({ job_id: job.id, youtube_url: job.source_url }),
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok && response.status !== 409) {
-        console.error('ClipMaster YouTube retry rejected:', response.status);
-      }
-    } catch (error) {
-      console.error('ClipMaster YouTube retry failed:', error);
-    }
   }));
 
   const { data, error } = await supabase
