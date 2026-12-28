@@ -8,13 +8,10 @@ from pydantic import BaseModel
 SUPABASE_URL=os.environ.get("SUPABASE_URL","").rstrip("/")
 SERVICE_KEY=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
 WORKER_SECRET=os.environ.get("RENDER_WORKER_SECRET","")
-TUNELIO_API_KEY=os.environ.get("TUNELIO_API_KEY","")
-VERCEL_YOUTUBE_RELAY_URL=os.environ.get("VERCEL_YOUTUBE_RELAY_URL","").rstrip("/")
 BUCKET="clipmaster-media"
 app=FastAPI(title="ClipMaster FFmpeg Worker")
 class RenderRequest(BaseModel): job_id:str
 class ImportRequest(BaseModel): job_id:str; source_url:str
-class YoutubeRequest(BaseModel): job_id:str; youtube_url:str
 def headers(extra=None):
  if not SUPABASE_URL or not SERVICE_KEY: raise RuntimeError("Supabase credentials missing")
  h={"apikey":SERVICE_KEY}
@@ -212,16 +209,6 @@ def fetch_authorized_video(raw,dest):
    if total<1024: raise RuntimeError("Полученный файл слишком мал или пуст.")
    return
  raise RuntimeError("Не удалось получить видеофайл.")
-def wait_for_pot_provider(timeout_seconds=90):
- deadline=__import__("time").monotonic()+timeout_seconds
- while __import__("time").monotonic()<deadline:
-  try:
-   with socket.create_connection(("127.0.0.1",4416),timeout=2):
-    return
-  except OSError:
-   __import__("time").sleep(2)
- raise RuntimeError("BgUtils PO-token provider не запустился за 90 секунд.")
-
 def run_bounded_command(command,timeout):
  process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
  try:
@@ -234,470 +221,6 @@ def run_bounded_command(command,timeout):
   stdout,stderr=process.communicate()
   raise subprocess.TimeoutExpired(command,timeout,output=stdout,stderr=stderr)
  return subprocess.CompletedProcess(command,process.returncode,stdout,stderr)
-
-def download_youtube_via_vercel(video_id,destination):
- if not VERCEL_YOUTUBE_RELAY_URL or not WORKER_SECRET:
-  raise RuntimeError("Vercel YouTube relay is not configured.")
- if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
-  raise RuntimeError("Invalid YouTube video ID for relay.")
- max_size=2*1024*1024*1024
- def download_track(kind,target):
-  chunk_size=8*1024*1024 if kind=="video" else 1024*1024
-  relay_url=VERCEL_YOUTUBE_RELAY_URL+("&" if "?" in VERCEL_YOUTUBE_RELAY_URL else "?")+f"videoId={video_id}&kind={kind}"
-  headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes=0-{chunk_size-1}"}
-  with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
-   if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} first range HTTP {response.status_code}: {response.text[:180]}")
-   content_range=response.headers.get("Content-Range","")
-   match=re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)",content_range)
-   if not match or int(match.group(1))!=0: raise RuntimeError(f"Vercel relay {kind} returned invalid Content-Range.")
-   total=int(match.group(3))
-   if total<=0 or total>max_size: raise RuntimeError(f"YouTube {kind} stream size {total} exceeds the 2 GiB limit.")
-   received=0
-   with open(target,"wb") as out:
-    for block in response.iter_content(1024*1024):
-     if block: out.write(block); received+=len(block)
-   if received!=int(match.group(2))+1: raise RuntimeError(f"Incomplete first {kind} range.")
-  start=received
-  while start<total:
-   end=min(total-1,start+chunk_size-1)
-   headers={"Authorization":"Bearer "+WORKER_SECRET,"Range":f"bytes={start}-{end}"}
-   with requests.get(relay_url,headers=headers,stream=True,timeout=(15,60)) as response:
-    if response.status_code!=206: raise RuntimeError(f"Vercel relay {kind} range HTTP {response.status_code}: {response.text[:180]}")
-    expected=f"bytes {start}-{end}/{total}"
-    if response.headers.get("Content-Range")!=expected: raise RuntimeError(f"Vercel relay {kind} returned an unexpected byte range.")
-    written=0
-    with open(target,"ab") as out:
-     for block in response.iter_content(1024*1024):
-      if block: out.write(block); written+=len(block)
-    if written!=end-start+1: raise RuntimeError(f"Incomplete {kind} byte range at {start}.")
-   start=end+1
-  if Path(target).stat().st_size!=total: raise RuntimeError(f"Downloaded {kind} stream size mismatch.")
-  print(f"Vercel relay downloaded {kind}: {total} bytes",flush=True)
-  return total
- video_path=destination.with_name(destination.stem+"-video-only.mp4")
- audio_path=destination.with_name(destination.stem+"-audio-only.m4a")
- try:
-  from concurrent.futures import ThreadPoolExecutor
-  with ThreadPoolExecutor(max_workers=2) as pool:
-   video_future=pool.submit(download_track,"video",video_path)
-   audio_future=pool.submit(download_track,"audio",audio_path)
-   video_size=video_future.result()
-   audio_size=audio_future.result()
-  if video_size+audio_size>max_size: raise RuntimeError("Combined YouTube streams exceed the 2 GiB limit.")
-  result=run_bounded_command(["ffmpeg","-y","-i",str(video_path),"-i",str(audio_path),"-map","0:v:0","-map","1:a:0","-c","copy","-movflags","+faststart",str(destination)],timeout=300)
-  if result.returncode!=0 or not destination.exists() or destination.stat().st_size<1024:
-   raise RuntimeError("FFmpeg could not merge the relayed YouTube streams: "+str(result.stderr or result.stdout)[-500:])
-  print(f"Vercel relay assembled source: {destination.stat().st_size} bytes",flush=True)
-  return destination
- finally:
-  video_path.unlink(missing_ok=True)
-  audio_path.unlink(missing_ok=True)
-
-def download_youtube_video(youtube_url,destination):
- parsed=urlparse(youtube_url)
- host=(parsed.hostname or "").lower()
- if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
-  raise RuntimeError("Некорректная ссылка YouTube.")
- query=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed.query)
- video_id=(query.get("v") or [parsed.path.rstrip("/").split("/")[-1]])[0]
- try:
-  download_youtube_via_vercel(str(video_id),destination)
-  return destination
- except Exception as relay_error:
-  relay_detail=str(relay_error)
-  print("Vercel YouTube relay failed: "+relay_detail[:1000],flush=True)
-  relay_lower=relay_detail.lower()
-  if any(marker in relay_lower for marker in ("login_required","sign in to confirm","войдите в аккаунт","confirm you are not a bot","http 403")):
-   raise RuntimeError("YOUTUBE_ACCESS_BLOCKED: YouTube требует подтверждение входа и блокирует облачный IP. Автоматический повтор на том же сервере остановлен.")
- wait_for_pot_provider()
- # YouTube increasingly rejects datacenter IPs. Try independent player clients
- # rather than repeating the same player response with lower resolutions.
- clients=("mweb","web_safari","android_vr","default")
- variants=[
-  ("480p","best[height<=480][ext=mp4]/best[height<=480]/worst[ext=mp4]/worst"),
-  ("360p","best[height<=360][ext=mp4]/best[height<=360]/worst[ext=mp4]/worst"),
- ]
- errors=[]
- for client in clients:
-  for label,format_selector in variants:
-   print(f"Starting yt-dlp YouTube import: client={client}, quality={label}",flush=True)
-   candidate=destination.with_name(destination.stem+"-"+client+"-"+label.replace(" ","-")+".mp4")
-   command=[
-    "yt-dlp","--verbose","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
-    "--force-ipv4","--socket-timeout","12","--retries","1","--fragment-retries","1",
-    "--merge-output-format","mp4",
-    "-f",format_selector,
-    "--extractor-args",f"youtube:player-client={client};youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
-    "--remote-components","ejs:github",
-    "-o",str(candidate),youtube_url
-   ]
-   try:
-    result=subprocess.run(command,capture_output=True,text=True,timeout=100,check=False)
-   except subprocess.TimeoutExpired as timeout_error:
-    detail=str(timeout_error.stderr or timeout_error.stdout or "")[-500:]
-    errors.append(f"{client} {label}: timeout 100s {detail}")
-    print(f"yt-dlp timed out: client={client}, quality={label}",flush=True)
-    candidate.unlink(missing_ok=True)
-    continue
-   if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
-    size=candidate.stat().st_size
-    if size<=2*1024*1024*1024:
-     candidate.replace(destination)
-     print(f"YouTube import downloaded {label} via {client}: {size} bytes",flush=True)
-     return destination
-    errors.append(f"{client} {label}: файл превышает 2 ГБ")
-   else:
-    detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-1100:]
-    errors.append(f"{client} {label}: {detail}")
-    print(f"yt-dlp failed: client={client}, quality={label}: {detail[-500:]}",flush=True)
-   candidate.unlink(missing_ok=True)
-   combined=((result.stderr or "")+chr(10)+(result.stdout or "")).lower()
-   if any(marker in combined for marker in ("video unavailable","this video is private","has been removed","account has been terminated")):
-    raise RuntimeError("YouTube сообщает, что видео недоступно для публичного просмотра. "+detail[-500:])
-   if any(marker in combined for marker in ("login_required","sign in to confirm","confirm you’re not a bot","confirm you are not a bot")):
-    raise RuntimeError("YouTube блокирует запросы с IP облачного сервера и требует подтверждения входа. PO-токен сам по себе это ограничение не снимает; дальнейшие повторы на том же IP бессмысленны. "+detail[-500:])
- raise RuntimeError("YouTube не отдал видеопоток ни одному из проверенных player-клиентов. "+ " | ".join(errors[-8:])[-1800:])
-
-PIPED_API_INSTANCES=[
- "https://pipedapi.kavin.rocks",
- "https://pipedapi.leptons.xyz",
- "https://pipedapi.nosebs.ru",
- "https://piped-api.privacy.com.de",
- "https://pipedapi.adminforge.de",
- "https://api.piped.yt",
- "https://pipedapi.drgns.space",
- "https://pipedapi.owo.si",
- "https://pipedapi.ducks.party",
- "https://api.piped.private.coffee",
- "https://pipedapi.darkness.services",
- "https://pipedapi.orangenet.cc",
- "https://piped-api.codespace.cz",
- "https://pipedapi.reallyaweso.me",
-]
-
-def piped_domain_root(api_host):
- for prefix in ("pipedapi.","piped-api.","api."):
-  if api_host.startswith(prefix):
-   return api_host[len(prefix):]
- return api_host
-
-def download_piped_video(youtube_url,destination):
- parsed=urlparse(youtube_url)
- query=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed.query)
- video_id=(query.get("v") or [parsed.path.rstrip("/").split("/")[-1]])[0]
- if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
-  raise RuntimeError("Не удалось извлечь ID видео для резервного Piped-импорта.")
- errors=[]
- for base in PIPED_API_INSTANCES:
-  api_host=urlparse(base).hostname or ""
-  root=piped_domain_root(api_host)
-  try:
-   response=requests.get(base+"/streams/"+video_id,headers={"User-Agent":"ClipMasterCloudImporter/1.0"},timeout=(8,18))
-   response.raise_for_status()
-   payload=response.json()
-   streams=payload.get("videoStreams") or []
-   candidates=[
-    item for item in streams
-    if isinstance(item,dict)
-    and item.get("url")
-    and not item.get("videoOnly",True)
-    and str(item.get("mimeType") or "").lower().startswith("video/mp4")
-    and 0<int(item.get("height") or 0)<=480
-   ]
-   candidates.sort(key=lambda item:(int(item.get("height") or 0),int(item.get("bitrate") or 0)),reverse=True)
-   if not candidates:
-    errors.append(api_host+": нет подходящего MP4-потока с аудио до 480p")
-    continue
-   proxy_host=urlparse(str(payload.get("proxyUrl") or "")).hostname or ""
-   for stream in candidates:
-    stream_url=str(stream["url"])
-    stream_parsed=safe_public_url(stream_url)
-    stream_host=stream_parsed.hostname or ""
-    if not (stream_host==api_host or stream_host.endswith("."+root) or (proxy_host and stream_host==proxy_host and proxy_host.endswith("."+root))):
-     errors.append(api_host+": поток вернул неожиданный домен")
-     continue
-    candidate=destination.with_name(destination.stem+"-piped.mp4")
-    try:
-     fetch_authorized_video(stream_url,str(candidate))
-     size=candidate.stat().st_size if candidate.exists() else 0
-     if 1024<=size<=2*1024*1024*1024:
-      candidate.replace(destination)
-      print(f"Piped fallback downloaded {video_id} from {api_host} at {stream.get('height')}p: {size} bytes",flush=True)
-      return destination
-     candidate.unlink(missing_ok=True)
-     errors.append(api_host+": файл пустой или превышает 500 МБ")
-    except Exception as stream_error:
-     candidate.unlink(missing_ok=True)
-     errors.append(api_host+": "+str(stream_error)[:220])
-  except Exception as api_error:
-   errors.append(api_host+": "+str(api_error)[:220])
- raise RuntimeError("Резервные Piped-серверы не смогли отдать видео. "+" | ".join(errors[-9:])[-1400:])
-
-INVIDIOUS_INSTANCES=[
- "https://inv.nadeko.net",
- "https://invidious.nerdvpn.de",
- "https://yt.chocolatemoo53.com",
- "https://invidious.tiekoetter.com",
-]
-
-def download_invidious_video(youtube_url,destination):
- parsed=urlparse(youtube_url)
- query=__import__("urllib.parse",fromlist=["parse_qs"]).parse_qs(parsed.query)
- video_id=(query.get("v") or [parsed.path.rstrip("/").split("/")[-1]])[0]
- if not re.fullmatch(r"[A-Za-z0-9_-]{11}",str(video_id)):
-  raise RuntimeError("Не удалось извлечь ID видео для резервного Invidious-импорта.")
- errors=[]
- for base in INVIDIOUS_INSTANCES:
-  instance_host=urlparse(base).hostname or ""
-  try:
-   response=requests.get(base+"/api/v1/videos/"+video_id,params={"region":"AT"},headers={"User-Agent":"ClipMasterCloudImporter/1.0"},timeout=(8,18))
-   response.raise_for_status()
-   payload=response.json()
-   streams=payload.get("formatStreams") or []
-   candidates=[]
-   for item in streams:
-    if not isinstance(item,dict) or not item.get("url"): continue
-    mime=str(item.get("type") or "").lower()
-    container=str(item.get("container") or "").lower()
-    label=str(item.get("qualityLabel") or item.get("resolution") or "")
-    match=re.search(r"(\d{2,4})p",label)
-    height=int(match.group(1)) if match else 0
-    if (container=="mp4" or mime.startswith("video/mp4")) and 0<height<=480:
-     candidates.append((height,int(item.get("bitrate") or 0),item))
-   candidates.sort(key=lambda value:(value[0],value[1]),reverse=True)
-   if not candidates:
-    errors.append(instance_host+": нет подходящего MP4-потока до 480p")
-    continue
-   for height,bitrate,stream in candidates:
-    stream_url=str(stream["url"])
-    stream_parsed=safe_public_url(stream_url)
-    stream_host=stream_parsed.hostname or ""
-    if not (stream_host==instance_host or stream_host.endswith("."+instance_host) or stream_host=="googlevideo.com" or stream_host.endswith(".googlevideo.com")):
-     errors.append(instance_host+": поток вернул неожиданный домен")
-     continue
-    candidate=destination.with_name(destination.stem+"-invidious.mp4")
-    try:
-     fetch_authorized_video(stream_url,str(candidate))
-     size=candidate.stat().st_size if candidate.exists() else 0
-     if 1024<=size<=500*1024*1024:
-      candidate.replace(destination)
-      print(f"Invidious fallback downloaded {video_id} from {instance_host} at {height}p: {size} bytes",flush=True)
-      return destination
-     candidate.unlink(missing_ok=True)
-     errors.append(instance_host+": файл пустой или превышает 500 МБ")
-    except Exception as stream_error:
-     candidate.unlink(missing_ok=True)
-     errors.append(instance_host+": "+str(stream_error)[:220])
-  except Exception as api_error:
-   errors.append(instance_host+": "+str(api_error)[:220])
- raise RuntimeError("Резервные Invidious-серверы не смогли отдать видео. "+" | ".join(errors[-4:])[-1200:])
-
-ALTERNATE_SOURCE_MAP={
- "tuX32THwZ9Q":"https://vk.com/video-244340293_456239017",
-}
-
-def resolve_vk_stream_url(alternate_url):
- parsed=safe_public_url(alternate_url)
- host=(parsed.hostname or "").lower()
- if not (host=="vk.com" or host.endswith(".vk.com") or host=="vkvideo.ru" or host.endswith(".vkvideo.ru") or host=="smotri-tut.ru" or host.endswith(".smotri-tut.ru")):
-  raise RuntimeError("Резервная ссылка ведёт не на разрешённый видеохостинг.")
- errors=[]
- for format_id in ("url480","url360"):
-  command=["yt-dlp","--no-warnings","--no-playlist","--no-progress","-f",format_id,"--get-url",alternate_url]
-  try:
-   result=run_bounded_command(command,60)
-  except subprocess.TimeoutExpired:
-   errors.append(format_id+": превышен лимит получения ссылки")
-   continue
-  if result.returncode!=0:
-   errors.append(format_id+": "+(result.stderr or result.stdout or "yt-dlp не вернул ссылку")[-500:])
-   continue
-  stream_url=next((line.strip() for line in result.stdout.splitlines() if line.strip().startswith("https://")),None)
-  if not stream_url:
-   errors.append(format_id+": прямая ссылка отсутствует")
-   continue
-  try:
-   stream_parsed=safe_public_url(stream_url)
-   stream_host=(stream_parsed.hostname or "").lower()
-   if not stream_host.endswith(".okcdn.ru"):
-    raise RuntimeError("Неожиданный CDN-хост VK.")
-   headers_vk={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Range":"bytes=0-1023"}
-   for byte_range in ("bytes=0-1023","bytes=1048576-1049599"):
-    range_headers=dict(headers_vk)
-    range_headers["Range"]=byte_range
-    with requests.get(stream_url,headers=range_headers,stream=True,timeout=(15,30)) as response:
-     if response.status_code not in (200,206):
-      raise RuntimeError("CDN VK ответил HTTP "+str(response.status_code)+" на "+byte_range)
-     content_type=response.headers.get("Content-Type","").lower()
-     if content_type and not ("video/mp4" in content_type or "octet-stream" in content_type):
-      raise RuntimeError("CDN VK вернул неподдерживаемый Content-Type: "+content_type)
-     first=next(response.iter_content(1024),b"")
-     if len(first)<128:
-      raise RuntimeError("CDN VK вернул пустой поток.")
-     print(f"VK direct stream range probe: {format_id}, {byte_range}, status={response.status_code}, content-range={response.headers.get('Content-Range')}",flush=True)
-   return stream_url
-  except Exception as exc:
-   errors.append(format_id+": "+str(exc)[:300])
- raise RuntimeError("Не удалось получить прямой поток VK. "+" | ".join(errors)[-900:])
-
-def download_vk_direct(stream_url,destination,max_bytes=850*1024*1024):
- parsed=safe_public_url(stream_url)
- host=(parsed.hostname or "").lower()
- if not host.endswith(".okcdn.ru"):
-  raise RuntimeError("Недопустимый CDN-хост VK.")
- base_headers={"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","Referer":"https://vk.com/","Accept-Encoding":"identity"}
- chunk_size=32*1024*1024
- total_size=None
- total_written=0
- with open(destination,"wb") as output:
-  for start in range(0,max_bytes,chunk_size):
-   if total_size is not None and start>=total_size: break
-   end=start+chunk_size-1
-   if total_size is not None: end=min(end,total_size-1)
-   headers_vk=dict(base_headers)
-   headers_vk["Range"]=f"bytes={start}-{end}"
-   with requests.get(stream_url,headers=headers_vk,stream=True,timeout=(15,90)) as response:
-    if response.status_code not in (200,206):
-     raise RuntimeError(f"CDN VK ответил HTTP {response.status_code} на диапазон {start}-{end}.")
-    if response.status_code==200:
-     if start!=0:
-      raise RuntimeError("CDN VK проигнорировал диапазон после начала загрузки.")
-     expected=int(response.headers.get("Content-Length") or 0)
-     if expected>max_bytes:
-      raise RuntimeError("Исходный файл VK превышает безопасный лимит 850 МБ.")
-     for block in response.iter_content(4*1024*1024):
-      if not block: continue
-      total_written+=len(block)
-      if total_written>max_bytes: raise RuntimeError("Загрузка VK превысила безопасный лимит 850 МБ.")
-      output.write(block)
-      if total_written%(100*1024*1024)<4*1024*1024:
-       print(f"VK source download: {total_written//(1024*1024)} MiB",flush=True)
-     total_size=total_written
-     break
-    content_range=response.headers.get("Content-Range","")
-    match=__import__("re").match(r"bytes (\d+)-(\d+)/(\d+)",content_range)
-    if not match:
-     raise RuntimeError("CDN VK не сообщил размер диапазона: "+content_range[:120])
-    actual_start,actual_end,actual_total=map(int,match.groups())
-    expected_end=min(end,actual_total-1)
-    if actual_start!=start or actual_end!=expected_end:
-     raise RuntimeError("CDN VK вернул неверный диапазон байтов.")
-    if total_size is None:
-     total_size=actual_total
-     if total_size>max_bytes:
-      raise RuntimeError("Исходный файл VK превышает безопасный лимит 850 МБ.")
-    elif total_size!=actual_total:
-     raise RuntimeError("CDN VK изменил размер файла во время загрузки.")
-    written=0
-    for block in response.iter_content(4*1024*1024):
-     if not block: continue
-     output.write(block)
-     written+=len(block)
-     total_written+=len(block)
-    expected_bytes=actual_end-actual_start+1
-    if written!=expected_bytes:
-     raise RuntimeError(f"Неполный диапазон VK: получено {written}, ожидалось {expected_bytes}.")
-   if total_written%(100*1024*1024)<chunk_size:
-    print(f"VK source download: {total_written//(1024*1024)} / {total_size//(1024*1024)} MiB",flush=True)
- if total_size is None or total_written!=total_size or total_written<1024:
-  raise RuntimeError(f"Загрузка VK неполная: получено {total_written}, ожидалось {total_size}.")
- print(f"VK source downloaded: {total_written//(1024*1024)} MiB",flush=True)
- return destination
-
-
-def download_alternate_video(alternate_url,destination):
- parsed=safe_public_url(alternate_url)
- host=(parsed.hostname or "").lower()
- allowed=(host=="vk.com" or host.endswith(".vk.com") or host=="vkvideo.ru" or host.endswith(".vkvideo.ru") or host=="smotri-tut.ru" or host.endswith(".smotri-tut.ru"))
- if not allowed:
-  raise RuntimeError("Резервная ссылка ведёт не на разрешённый видеохостинг.")
- errors=[]
- for label,format_id in (("480p","url480"),("360p","url360")):
-  candidate=destination.with_name(destination.stem+"-mirror-"+label+".mp4")
-  command=[
-   "yt-dlp","--no-warnings","--no-playlist","--no-progress","--force-overwrites",
-   "--socket-timeout","30","--retries","2","--fragment-retries","2",
-   "--max-filesize","490M","-f",format_id,"--merge-output-format","mp4",
-   "-o",str(candidate),alternate_url
-  ]
-  print(f"Starting alternate-source import at {label}: {host}",flush=True)
-  try:
-   result=run_bounded_command(command,180)
-  except subprocess.TimeoutExpired:
-   errors.append(label+": превышен лимит загрузки 15 минут")
-   print("Alternate-source download timed out at "+label,flush=True)
-   continue
-  if result.returncode==0 and candidate.exists() and candidate.stat().st_size>=1024:
-   size=candidate.stat().st_size
-   if size<=500*1024*1024:
-    candidate.replace(destination)
-    print(f"Alternate-source import downloaded {label}: {size} bytes",flush=True)
-    return destination
-   errors.append(label+": файл превышает 500 МБ")
-   candidate.unlink(missing_ok=True)
-  else:
-   detail=(result.stderr or result.stdout or "yt-dlp не создал видеофайл")[-900:]
-   errors.append(label+": "+detail)
-   print(f"Alternate-source {label} failed: {detail[-500:]}",flush=True)
-   candidate.unlink(missing_ok=True)
- raise RuntimeError("Не удалось скачать резервную копию VK в допустимом размере. "+" | ".join(errors)[-1000:])
-
-def run_youtube_import(job_id,youtube_url):
- # One bounded attempt only. YouTube blocks datacenter IPs with LOGIN_REQUIRED;
- # don't fan out to third-party mirrors or repeat the same blocked request.
- try:
-  jobs=get(f"video_jobs?id=eq.{job_id}&select=id,user_id,status,source_storage_path,metadata")
-  if not jobs or jobs[0].get("status")!="processing": return
-  job=jobs[0]
-  user_id=job["user_id"]
-  metadata=job.get("metadata") or {}
-  if not isinstance(metadata,dict): metadata={}
-  storage_path=job.get("source_storage_path")
-  if not storage_path:
-   with tempfile.TemporaryDirectory(prefix="clipmaster-youtube-") as tmp:
-    source=Path(tmp)/"source-video.mp4"
-    try:
-     download_youtube_video(youtube_url,source)
-    except Exception as source_error:
-     detail=str(source_error)
-     lowered=detail.lower()
-     blocked=any(marker in lowered for marker in (
-      "login_required","sign in to confirm","confirm you are not a bot",
-      "confirm you’re not a bot","http 403","youtube_access_blocked"
-     ))
-     if blocked:
-      metadata["_worker_import_state"]="blocked_by_youtube_cloud_access"
-      metadata["_worker_source_provider"]="youtube"
-      metadata.pop("_worker_youtube_url",None)
-      patch(f"video_jobs?id=eq.{job_id}",{
-       "status":"awaiting_source",
-       "metadata":metadata,
-       "error_message":"YouTube блокирует загрузку с облачного IP (403 / LOGIN_REQUIRED). Автоматические повторы и сторонние зеркала отключены. Для рендера нужен разрешённый прямой URL видеофайла; расшифровка и таймкоды могут быть получены отдельно."
-      })
-      return
-     raise
-    source_size=source.stat().st_size
-    clips=get(f"clips?job_id=eq.{job_id}&select=id&limit=1")
-    if not clips:
-     if source_size<=520*1024*1024:
-      storage_path=upload_source_in_parts(source,user_id,job_id)
-      metadata.pop("_worker_youtube_url",None)
-      patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"awaiting_source","metadata":metadata,"error_message":None})
-      return
-     raise RuntimeError("Исходник больше 520 МБ; требуется отдельное хранилище.")
-    metadata.pop("_worker_youtube_url",None)
-    metadata["_worker_source_size_bytes"]=source_size
-    metadata["_worker_source_retention"]="temporary_render_only" if source_size>520*1024*1024 else "cloud_manifest"
-    if source_size<=520*1024*1024:
-     storage_path=upload_source_in_parts(source,user_id,job_id)
-     patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":storage_path,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
-     run_render(job_id)
-    else:
-     patch(f"video_jobs?id=eq.{job_id}",{"source_storage_path":None,"source_drive_file_id":None,"status":"processing","metadata":metadata,"error_message":None})
-     run_render(job_id,source_override=str(source))
- except Exception as exc:
-  try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
-  except Exception: pass
 
 def run_import(job_id,source_url):
  try:
@@ -758,8 +281,13 @@ def recover_pending_jobs():
      youtube_url=metadata.get("_worker_youtube_url") or job.get("source_url") or ""
      if job.get("source_storage_path") or job.get("source_drive_file_id"):
       run_render(job_id)
-     elif youtube_url or metadata.get("_worker_alt_source_url") or metadata.get("_worker_hls_url") or metadata.get("_worker_vk_stream_url"):
-      run_youtube_import(job_id,youtube_url)
+     else:
+      metadata["_worker_import_state"]="awaiting_authorized_source"
+      patch(f"video_jobs?id=eq.{job_id}",{
+       "status":"awaiting_source",
+       "metadata":metadata,
+       "error_message":"Для создания MP4 нужен разрешённый исходный видеофайл или прямой HTTPS URL, контролируемый правообладателем. Автоматическое скачивание YouTube отключено."
+      })
     except Exception as exc:
      try: patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":str(exc)[:500]})
      except Exception: pass
@@ -818,22 +346,7 @@ def run_render(job_id,source_override=None):
   job=jobs[0];src=job.get("source_storage_path");drive_id=job.get("source_drive_file_id")
   metadata=job.get("metadata") or {}
   if not isinstance(metadata,dict): metadata={}
-  hls_url=metadata.get("_worker_hls_url")
-  vk_stream_url=metadata.get("_worker_vk_stream_url")
-  if vk_stream_url:
-   parsed_vk=safe_public_url(str(vk_stream_url))
-   vk_host=(parsed_vk.hostname or "").lower()
-   if not vk_host.endswith(".okcdn.ru"):
-    raise RuntimeError("Недопустимый CDN-хост прямого потока VK.")
-  elif hls_url:
-   parsed_hls=safe_public_url(str(hls_url))
-   hls_host=(parsed_hls.hostname or "").lower()
-   if hls_host!="yt.chocolatemoo53.com" and not hls_host.endswith(".googlevideo.com"):
-    raise RuntimeError("Недопустимый хост прямого видеопотока.")
-  direct_stream=vk_stream_url or hls_url
-  if source_override:
-   direct_stream=None
-  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or direct_stream or source_override):
+  if job.get("status")!="processing" or not ((src and src.startswith(job["user_id"]+"/")) or (drive_id and len(drive_id)<=128) or source_override):
    patch(f"video_jobs?id=eq.{job_id}",{"status":"failed","error_message":"Исходный файл или прямой видеопоток недоступен."});return
   clips=get(f"clips?job_id=eq.{job_id}&select=id,user_id,clip_index,start_seconds,end_seconds,status,storage_path&order=clip_index.asc")
   if not clips:
@@ -844,8 +357,6 @@ def run_render(job_id,source_override=None):
     source=Path(source_override)
     if not source.exists() or source.stat().st_size<1024:
      raise RuntimeError("Локальный исходник VK не найден или пуст.")
-   elif direct_stream:
-    source=None
    elif drive_id:
     downloaded=gdown.download(id=drive_id,output=str(source),quiet=True,fuzzy=True)
     if not downloaded or not source.exists() or source.stat().st_size==0: raise RuntimeError("Не удалось получить видео из Google Drive. Проверьте доступ «Все, у кого есть ссылка — Читатель».")
@@ -941,12 +452,7 @@ def run_render(job_id,source_override=None):
        subs.write(f"Dialogue: 0,{ass_time(sub_start)},{ass_time(sub_end)},Default,,0,0,0,,{display}\n")
      vf += f",ass=filename='{subtitle_file.as_posix()}'"
     cmd=["ffmpeg","-y","-threads","1","-filter_threads","1","-ss",str(start)]
-    if vk_stream_url:
-     cmd += ["-user_agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","-referer","https://vk.com/","-rw_timeout","30000000","-i",str(vk_stream_url)]
-    elif hls_url:
-     cmd += ["-user_agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36","-referer","https://www.youtube.com/","-rw_timeout","30000000","-i",str(hls_url)]
-    else:
-     cmd += ["-i",str(source)]
+    cmd += ["-i",str(source)]
     cmd += ["-t",str(duration),"-vf",vf,"-c:v","libx264","-threads","1","-preset","veryfast","-crf","22","-c:a","aac","-b:a","160k","-movflags","+faststart","-pix_fmt","yuv420p",str(out)]
     result=run_bounded_command(cmd,900)
     if result.returncode or not out.exists() or out.stat().st_size==0:
@@ -1008,21 +514,10 @@ def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker
  return {"job_id":payload.job_id,"status":"accepted"}
 
 @app.post("/youtube")
-def import_youtube(payload:YoutubeRequest,x_worker_secret:str=Header(default="")):
+def import_youtube(x_worker_secret:str=Header(default="")):
  if not WORKER_SECRET or x_worker_secret!=WORKER_SECRET: raise HTTPException(status_code=401,detail="Unauthorized")
- if len(payload.job_id)>64 or len(payload.youtube_url)>2048: raise HTTPException(status_code=400,detail="Invalid request")
- parsed=urlparse(payload.youtube_url)
- host=(parsed.hostname or "").lower()
- if parsed.scheme not in ("https","http") or not (host=="youtube.com" or host.endswith(".youtube.com") or host=="youtube-nocookie.com" or host.endswith(".youtube-nocookie.com") or host=="youtu.be" or host.endswith(".youtu.be")):
-  raise HTTPException(status_code=400,detail="A valid YouTube URL is required")
- jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status,metadata")
- if not jobs: raise HTTPException(status_code=404,detail="Job not found")
- if jobs[0].get("status") not in ("awaiting_source","failed"): raise HTTPException(status_code=409,detail="Job is not awaiting a source")
- metadata=jobs[0].get("metadata") or {}
- if not isinstance(metadata,dict): metadata={}
- metadata["_worker_youtube_url"]=payload.youtube_url
- patch(f"video_jobs?id=eq.{payload.job_id}",{"status":"processing","error_message":None,"metadata":metadata})
- return {"job_id":payload.job_id,"status":"accepted","message":"Saved to durable queue"}
+ raise HTTPException(status_code=410,detail="Автоматический импорт видеопотока YouTube отключён. Передайте разрешённый исходный MP4 или прямой HTTPS URL, контролируемый правообладателем, через /import.")
+
 
 def run_oneoff_import_guarded(job_id,source_url):
  stop=__import__("threading").Event()
