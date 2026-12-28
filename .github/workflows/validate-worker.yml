@@ -12,7 +12,7 @@ on:
     paths:
       - "worker/**"
 jobs:
-  syntax:
+  syntax-and-image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,3 +21,5 @@ jobs:
           python-version: "3.12"
       - name: Compile worker Python source
         run: python -m py_compile worker/main.py
+      - name: Build worker Docker image
+        run: docker build -t clipmaster-worker-check ./worker
