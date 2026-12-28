@@ -21,5 +21,11 @@ jobs:
           python-version: "3.12"
       - name: Compile worker Python source
         run: python -m py_compile worker/main.py
+      - name: Ensure YouTube extraction workarounds are absent
+        run: |
+          ! grep -Eiq 'yt-dlp|yt_dlp|bgutil|piped|invidious|googlevideo|gdown|source_drive_file_id|_worker_hls_url|_worker_vk_stream_url' worker/main.py worker/requirements.txt worker/Dockerfile
+          grep -q '@app.post("/youtube")' worker/main.py
+          grep -q 'status_code=410' worker/main.py
+          grep -q 'awaiting_authorized_source' worker/main.py
       - name: Build worker Docker image
         run: docker build -t clipmaster-worker-check ./worker
