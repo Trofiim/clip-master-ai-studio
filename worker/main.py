@@ -277,7 +277,6 @@ def recover_pending_jobs():
       continue
      metadata["_worker_attempts"]=attempts+1
      patch(f"video_jobs?id=eq.{job_id}",{"metadata":metadata})
-     youtube_url=metadata.get("_worker_youtube_url") or job.get("source_url") or ""
      if job.get("source_storage_path"):
       run_render(job_id)
      else:
