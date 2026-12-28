@@ -1,0 +1,23 @@
+name: Validate ClipMaster worker
+on:
+  push:
+    branches:
+      - feat/worker-authorized-source-only
+    paths:
+      - "worker/**"
+      - ".github/workflows/validate-worker.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "worker/**"
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker Python source
+        run: python -m py_compile worker/main.py
