@@ -41,14 +41,30 @@ export async function GET(req: Request) {
     }
   }
 
+  const { data: accounts, error: accountError } = await supabase
+    .from('connected_accounts')
+    .select('platform,connection_status')
+    .eq('user_id', data.user.id);
+
+  const connectedAccounts = accountError ? [] : (accounts || [])
+    .filter((account: any) => account.connection_status === 'connected')
+    .map((account: any) => account.platform);
+
   return NextResponse.json({
     service: 'clipmaster-cloud',
+    mode: 'autonomous-cloud-target',
     user: 'authenticated',
     analysis: {
-      provider: 'AI Horde',
-      mode: 'shared-free-queue',
+      provider: 'ClipMaster built-in transcript segment selector',
+      mode: 'no-paid-ai-api',
       apiKeyRequired: false,
-      availability: 'best_effort',
+      availability: 'depends_on_accessible_caption_tracks',
+    },
+    queue: {
+      provider: 'Supabase Postgres',
+      durableJobRecords: true,
+      browserMustStayOpen: false,
+      arbitraryBatchSize: 'queued_as_capacity_allows',
     },
     storage: {
       provider: 'Supabase Storage',
@@ -58,17 +74,23 @@ export async function GET(req: Request) {
     renderer: {
       provider: 'ClipMaster FFmpeg Worker',
       status: worker,
-      mode: 'asynchronous',
+      mode: 'background_worker',
+      freeTierCapacity: 'limited_and_not_guaranteed',
     },
     source: {
       youtubeLinkAnalysis: 'supported_when_transcript_is_accessible',
       mediaImport: 'authorized_direct_video_url_only',
-      youtubeMediaDownload: 'disabled',
-      reason: 'YouTube cloud media requests are blocked or restricted; the service will not bypass access controls.',
+      youtubeMediaDownload: 'disabled_until_permissioned_provider_exists',
+    },
+    publishing: {
+      automaticPublishingImplemented: false,
+      supportedTargets: ['youtube_shorts', 'tiktok'],
+      connectedAccounts,
+      connectionLookupAvailable: !accountError,
     },
     billing: {
       requiredPaidApiKeys: false,
-      caveat: 'Free shared services have variable queues and resource limits; free always-on compute and unlimited video storage are not guaranteed.',
+      caveat: 'Free cloud plans have compute, uptime, bandwidth and storage quotas; unlimited throughput is not guaranteed.',
     },
   });
 }
