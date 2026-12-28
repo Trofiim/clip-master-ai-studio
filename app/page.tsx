@@ -35,9 +35,9 @@ type Job = {
 const statusLabel: Record<string,string> = {
   queued: 'В очереди',
   reading_captions: 'Получаем субтитры',
-  analyzing: 'AI анализирует (бесплатная очередь)',
-  awaiting_source: 'Исходник сохранён · выберите фрагменты и запустите монтаж',
-  processing: 'Создаём клипы',
+  analyzing: 'Выбираем смысловые фрагменты',
+  awaiting_source: 'Ожидает разрешённый исходник: YouTube-ссылка не является MP4',
+  processing: 'Облачный монтаж выполняется',
   ready: 'Готово',
   failed: 'Ошибка',
   cancelled: 'Отменено',
@@ -469,7 +469,7 @@ export default function Home() {
     <section className="panel source-panel">
       <div className="step"><span>02</span><div><h2>Добавить видео в общую библиотеку</h2><p>Один редактор для всех источников. Выбери способ добавления материала.</p></div></div>
       <div className="auth-actions source-tabs"><button type="button" className={sourceMode==='youtube'?'':'secondary-button'} onClick={()=>setSourceMode('youtube')}>YouTube</button><button type="button" className={sourceMode==='upload'?'':'secondary-button'} onClick={()=>setSourceMode('upload')}>Загрузить файл</button></div>
-      {sourceMode==='youtube'&&<div className="source-entry"><label>Ссылка на YouTube<input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/></label><button onClick={()=>void start()} disabled={busy||!session}>{busy?'Анализируем…':'✦ Анализировать видео'}</button><p className="muted">AI анализирует доступные субтитры, выбирает лучшие моменты и сохраняет проект в облаке. Для создания MP4 нужен разрешённый исходный файл.</p></div>}
+      {sourceMode==='youtube'&&<div className="source-entry"><label>Ссылка на YouTube<input className="url" type="url" placeholder="https://youtube.com/watch?v=..." value={url} onChange={e=>setUrl(e.target.value)}/></label><button onClick={()=>void start()} disabled={busy||!session}>{busy?'Анализируем…':'✦ Анализировать видео'}</button><p className="muted">ClipMaster анализирует доступные субтитры, выбирает смысловые моменты и сохраняет проект в облаке. Для создания MP4 нужен разрешённый исходный файл.</p></div>}
       {sourceMode==='upload'&&<div className="source-entry"><label>Видео с устройства<input id="clipmaster-upload" className="url" type="file" accept="video/mp4,video/webm,video/quicktime" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label><p className="muted">Файл MP4, MOV или WebM загрузится напрямую в приватное облако Supabase. Текущий лимит — 50 МБ. AI-транскрибация локальных файлов ещё не подключена.</p><button onClick={()=>void uploadToLibrary()} disabled={uploadBusy||!session||!uploadFile}>{uploadBusy?'Загружаем…':'Сохранить в облачную библиотеку'}</button></div>}
       <div className="step second"><span>03</span><div><h2>Настройки клипов</h2><p>Общие настройки редактора для добавляемых видео</p></div></div>
       <div className="settings">
@@ -480,9 +480,9 @@ export default function Home() {
       </div>
       <div className="step second"><span>04</span><div><h2>Облачная библиотека</h2><p>Планы клипов хранятся в твоём аккаунте Supabase</p></div></div>
       <div className="platforms">
-        <div><b>☁️ Supabase Storage</b><small>Приватное хранилище создано; MP4 появятся после подключения рендер-воркера.</small></div>
-        <div><b>▶ YouTube Shorts</b><small>Подключение официальной публикации — следующий этап.</small></div>
-        <div><b>♪ TikTok · ◎ Reels</b><small>Нужны OAuth-доступы и разрешения платформ.</small></div>
+        <div><b>☁️ Supabase Storage</b><small>Приватное хранилище подключено; MP4 сохраняются после проверки рендера.</small></div>
+        <div><b>▶ YouTube Shorts</b><small>Автопубликация через официальный API ещё не подключена.</small></div>
+        <div><b>♪ TikTok</b><small>Автопубликация через официальный API ещё не подключена.</small></div>
       </div>
       {status&&<div className="status">{status}</div>}
     </section>
@@ -493,18 +493,13 @@ export default function Home() {
       {!jobsBusy && session && jobs.length===0&&<p className="muted">Пока нет сохранённых заданий.</p>}
       {!session&&<p className="muted">Войди, чтобы увидеть свою облачную библиотеку.</p>}
       {jobs.map(job=><article key={job.id} className="job-card">
-        <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{job.status === 'awaiting_source' && !job.source_storage_path && !job.source_drive_file_id ? 'Анализ завершён · получите исходное видео' : statusLabel[job.status] || job.status}</span></div>
+        <div className="job-head"><b>{job.clips?.length || 0} клипов · {job.aspect_ratio}</b><span>{job.status === 'awaiting_source' && !job.source_storage_path && !job.source_drive_file_id ? 'Анализ завершён · ожидается разрешённый исходник' : statusLabel[job.status] || job.status}</span></div>
         {job.source_type === 'user_upload' ? <p className="muted">Файл: {job.source_url.replace(/^upload:\/\//, '')}</p> : <a href={job.source_url} target="_blank" rel="noreferrer">Открыть исходный материал ↗</a>}
         <small>{new Date(job.created_at).toLocaleString()}</small>
         {job.error_message && <div className="status"><b>Ошибка:</b> {job.error_message}</div>}
         {job.source_type === 'youtube' && job.source_storage_path && <p className="muted">Исходное видео сохранено в приватном облаке Supabase.</p>}
         {(job.status === 'awaiting_source' || job.status === 'failed') && job.source_type === 'youtube' && !job.source_storage_path && <div className="source-actions">
-          <p className="muted">Импорт исходного видео можно запустить отдельно от AI-субтитров. Используйте только видео, на обработку которого у вас есть права.</p>
-          <button className="render-button" onClick={() => void importYouTube(job)}>Получить исходное видео в облако</button>
-          <details><summary>Или указать прямую ссылку на свой MP4 / MOV / WebM</summary>
-            <input className="url" type="url" placeholder="https://ваше-хранилище.example/video.mp4" value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)} />
-            <button className="secondary-button" onClick={() => void importSource(job)}>Импортировать прямую ссылку</button>
-          </details>
+          <p className="muted">Таймкоды готовы, но облако пока не может получить сам видеопоток из обычной ссылки YouTube. Автоматический импорт отключён; задание не будет помечено готовым без разрешённого исходника.</p>
         </div>}
         {job.source_type === 'user_upload' && <p className="muted">Исходник уже находится в приватном облаке. AI-транскрибация и подбор моментов для загруженных файлов ещё подключаются.</p>}
         {job.source_storage_path && ['awaiting_source','failed'].includes(job.status) && <details className="source-actions">
@@ -529,7 +524,7 @@ export default function Home() {
       </article>)}
     </section>
     <section className="features">
-      <div><span>✦</span><h3>AI подбор моментов</h3><p>Анализ субтитров и поиск сильных фрагментов.</p></div>
+      <div><span>✦</span><h3>Подбор смысловых моментов</h3><p>Анализ субтитров и поиск сильных фрагментов.</p></div>
       <div><span>☁</span><h3>Личное облако</h3><p>История и планы клипов защищены аккаунтом.</p></div>
       <div><span>↗</span><h3>Автопубликация</h3><p>Следующий этап — официальные API площадок.</p></div>
     </section>
