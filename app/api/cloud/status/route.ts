@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data.user) return NextResponse.json({ message: 'Сессия истекла. Войдите снова.' }, { status: 401 });
 
-  const workerUrl = (process.env.RENDER_WORKER_URL || '').replace(/\\/+$/, '');
+  const workerUrl = (process.env.RENDER_WORKER_URL || '').replace(/\/+$/, '');
   let worker: 'online' | 'offline' | 'not_configured' = 'not_configured';
   if (workerUrl) {
     try {
