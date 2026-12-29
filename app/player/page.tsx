@@ -86,11 +86,13 @@ export default function PlayerPage() {
     try {
       setOutputUrl("");
       if (!video.paused) video.pause();
-      video.currentTime = from;
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => reject(new Error("Не удалось перейти к выбранному времени.")), 10000);
-        video.addEventListener("seeked", () => { window.clearTimeout(timeout); resolve(); }, { once: true });
-      });
+      if (Math.abs(video.currentTime - from) > 0.05) {
+        await new Promise<void>((resolve, reject) => {
+          const timeout = window.setTimeout(() => reject(new Error("Не удалось перейти к выбранному времени.")), 10000);
+          video.addEventListener("seeked", () => { window.clearTimeout(timeout); resolve(); }, { once: true });
+          video.currentTime = from;
+        });
+      }
       const stream = video.captureStream();
       const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
       if (!mimeType) throw new Error("Браузер не поддерживает подходящий формат записи WebM.");
