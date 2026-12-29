@@ -75,7 +75,8 @@ export default function PlayerPage() {
       setMessage("Проверьте таймкоды: конец должен быть позже начала и находиться внутри видео.");
       return;
     }
-    if (typeof video.captureStream !== "function") {
+    const captureVideo = video as HTMLVideoElement & { captureStream?: () => MediaStream };
+    if (typeof captureVideo.captureStream !== "function") {
       setMessage("Этот браузер не поддерживает захват медиапотока. Попробуйте Chrome или Edge на компьютере.");
       return;
     }
@@ -93,7 +94,7 @@ export default function PlayerPage() {
           video.currentTime = from;
         });
       }
-      const stream = video.captureStream();
+      const stream = captureVideo.captureStream();
       const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
       if (!mimeType) throw new Error("Браузер не поддерживает подходящий формат записи WebM.");
       const recorder = new MediaRecorder(stream, { mimeType });
