@@ -1,5 +1,9 @@
 import socket
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from source_engine import SourceEngineError, parse_allowed_hosts, validate_source_url
 
