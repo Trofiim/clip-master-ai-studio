@@ -4,6 +4,9 @@ from fastapi import BackgroundTasks, Header, HTTPException
 from pydantic import BaseModel
 
 import main as worker
+
+# Uvicorn imports this module as `source_service:app` in the worker Dockerfile.
+app = worker.app
 from source_engine import SourceEngineError, ingest_authorized_source, parse_allowed_hosts, validate_source_url
 
 # Replace the legacy generic /import route with the allowlisted implementation.
