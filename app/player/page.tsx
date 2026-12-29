@@ -15,6 +15,7 @@ export default function PlayerPage() {
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [objectUrl, setObjectUrl] = useState("");
+  const [remoteUrl, setRemoteUrl] = useState("");
   const [start, setStart] = useState("0");
   const [end, setEnd] = useState("30");
   const [duration, setDuration] = useState(0);
@@ -39,6 +40,7 @@ export default function PlayerPage() {
     const nextUrl = URL.createObjectURL(next);
     setFile(next);
     setUrl("");
+    setRemoteUrl("");
     setObjectUrl(nextUrl);
     setOutputUrl("");
     setMessage("Файл открыт. Укажите начало и конец фрагмента.");
@@ -53,13 +55,9 @@ export default function PlayerPage() {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     setFile(null);
     setObjectUrl("");
+    setRemoteUrl(value);
     setOutputUrl("");
-    const video = videoRef.current;
-    if (video) {
-      video.src = value;
-      video.load();
-      setMessage("Загружаем видео. Если сервер не разрешает воспроизведение с этого сайта, используйте загрузку файла.");
-    }
+    setMessage("Загружаем видео. Если сервер не разрешает воспроизведение с этого сайта, используйте загрузку файла.");
   }
 
   function seekTo(value: number) {
@@ -133,8 +131,6 @@ export default function PlayerPage() {
     videoRef.current?.pause();
   }
 
-  const activeSource = objectUrl || (file ? URL.createObjectURL(file) : "");
-
   return (
     <main style={{minHeight:"100vh",background:"#101114",color:"#f4f4f6",padding:"32px 18px",fontFamily:"Arial,sans-serif"}}>
       <div style={{maxWidth:900,margin:"0 auto"}}>
@@ -155,7 +151,7 @@ export default function PlayerPage() {
           {file && <span style={{marginLeft:12,color:"#b9bac3",fontSize:13}}>{file.name}</span>}
         </section>
         <section style={{marginTop:18,background:"#191a20",border:"1px solid #2b2c35",borderRadius:16,padding:14}}>
-          <video ref={videoRef} src={objectUrl || undefined} controls playsInline onLoadedMetadata={e=>{setDuration(e.currentTarget.duration || 0);setEnd(String(Math.min(30,Math.floor(e.currentTarget.duration || 30))));}} onTimeUpdate={e=>setCurrent(e.currentTarget.currentTime)} style={{width:"100%",maxHeight:500,background:"#080809",borderRadius:10}} />
+          <video ref={videoRef} src={objectUrl || remoteUrl || undefined} controls playsInline onLoadedMetadata={e=>{setDuration(e.currentTarget.duration || 0);setEnd(String(Math.min(30,Math.floor(e.currentTarget.duration || 30))));}} onTimeUpdate={e=>setCurrent(e.currentTarget.currentTime)} style={{width:"100%",maxHeight:500,background:"#080809",borderRadius:10}} />
           <div style={{display:"flex",justifyContent:"space-between",color:"#a4a5ad",fontSize:13,marginTop:8}}>
             <span>Позиция: {clock(current)}</span><span>Длительность: {duration ? clock(duration) : "—"}</span>
           </div>
