@@ -508,7 +508,10 @@ def import_video(payload:ImportRequest,background_tasks:BackgroundTasks,x_worker
  jobs=get(f"video_jobs?id=eq.{payload.job_id}&select=id,status")
  if not jobs: raise HTTPException(status_code=404,detail="Job not found")
  if jobs[0].get("status") not in ("awaiting_source","failed"): raise HTTPException(status_code=409,detail="Job is not awaiting a source")
- validate_source_url(payload.source_url,SOURCE_ALLOWED_HOSTS)
+ try:
+  validate_source_url(payload.source_url,SOURCE_ALLOWED_HOSTS)
+ except Exception as exc:
+  raise HTTPException(status_code=400,detail=str(exc)[:300])
  with _worker_lock:
   if payload.job_id in _worker_active: raise HTTPException(status_code=409,detail="Job is already active")
   _worker_active.add(payload.job_id)
