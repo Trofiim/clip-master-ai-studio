@@ -14,3 +14,5 @@ services:
         sync: false
       - key: RENDER_WORKER_SECRET
         sync: false
+      - key: SOURCE_ALLOWED_HOSTS
+        sync: false
