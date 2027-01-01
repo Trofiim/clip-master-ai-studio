@@ -1,0 +1,20 @@
+name: Source Engine tests
+on:
+  pull_request:
+    paths:
+      - "worker/**"
+      - ".github/workflows/source-engine-tests.yml"
+  push:
+    branches:
+      - "feat/clipmaster-source-engine-safe"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests fastapi pydantic
+      - run: python -m py_compile worker/main.py worker/source_engine.py worker/source_service.py
+      - run: python -m unittest discover -s worker/tests -v
