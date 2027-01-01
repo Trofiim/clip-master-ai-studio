@@ -10,6 +10,7 @@ function clock(value: number) {
 export default function PlayerPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const stopTimerRef = useRef<number | null>(null);
   const [url, setUrl] = useState("");
@@ -28,7 +29,14 @@ export default function PlayerPage() {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (outputUrl) URL.revokeObjectURL(outputUrl);
     if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
+    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
+    streamRef.current?.getTracks().forEach(track => track.stop());
   }, [objectUrl, outputUrl]);
+
+  function clearOutput() {
+    if (outputUrl) URL.revokeObjectURL(outputUrl);
+    setOutputUrl("");
+  }
 
   function loadFile(next: File | null) {
     if (!next) return;
@@ -42,7 +50,9 @@ export default function PlayerPage() {
     setUrl("");
     setRemoteUrl("");
     setObjectUrl(nextUrl);
-    setOutputUrl("");
+    clearOutput();
+    setDuration(0);
+    setCurrent(0);
     setMessage("Файл открыт. Укажите начало и конец фрагмента.");
   }
 
@@ -56,19 +66,41 @@ export default function PlayerPage() {
     setFile(null);
     setObjectUrl("");
     setRemoteUrl(value);
-    setOutputUrl("");
-    setMessage("Загружаем видео. Если сервер не разрешает воспроизведение с этого сайта, используйте загрузку файла.");
+    clearOutput();
+    setDuration(0);
+    setCurrent(0);
+    setMessage("Загружаем видео. Для захвата удалённый сервер должен разрешать CORS.");
   }
 
   function seekTo(value: number) {
     const video = videoRef.current;
-    if (!video || !Number.isFinite(value)) return;
+    if (!video || video.readyState < 1 || !Number.isFinite(value)) return;
     video.currentTime = Math.max(0, Math.min(value, duration || value));
+  }
+
+  function finishRecording(recorder: MediaRecorder) {
+    if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
+    stopTimerRef.current = null;
+    const mimeType = recorder.mimeType || "video/webm";
+    const blob = new Blob(chunksRef.current, { type: mimeType });
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    setRecording(false);
+    if (!blob.size) {
+      setMessage("Браузер не передал данные записи. Проверьте источник и попробуйте локальный MP4.");
+      return;
+    }
+    clearOutput();
+    setOutputUrl(URL.createObjectURL(blob));
+    setMessage("Фрагмент записан. Можно скачать файл WebM.");
   }
 
   async function recordSegment() {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || video.readyState < 2) {
+      setMessage("Сначала дождитесь загрузки видео.");
+      return;
+    }
     const from = Number(start);
     const to = Number(end);
     if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from || (duration && to > duration)) {
@@ -77,15 +109,17 @@ export default function PlayerPage() {
     }
     const captureVideo = video as HTMLVideoElement & { captureStream?: () => MediaStream };
     if (typeof captureVideo.captureStream !== "function") {
-      setMessage("Этот браузер не поддерживает захват медиапотока. Попробуйте Chrome или Edge на компьютере.");
+      setMessage("Этот браузер не поддерживает захват медиапотока. Попробуйте актуальный Chrome или Edge.");
       return;
     }
     if (typeof MediaRecorder === "undefined") {
       setMessage("В этом браузере недоступна запись MediaRecorder.");
       return;
     }
+    let stream: MediaStream | null = null;
+    let recorder: MediaRecorder | null = null;
     try {
-      setOutputUrl("");
+      clearOutput();
       if (!video.paused) video.pause();
       if (Math.abs(video.currentTime - from) > 0.05) {
         await new Promise<void>((resolve, reject) => {
@@ -94,34 +128,36 @@ export default function PlayerPage() {
           video.currentTime = from;
         });
       }
-      const stream = captureVideo.captureStream();
+      stream = captureVideo.captureStream();
+      streamRef.current = stream;
+      if (!stream.getVideoTracks().length) throw new Error("Браузер не получил видеодорожку для записи.");
       const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find(type => MediaRecorder.isTypeSupported(type));
       if (!mimeType) throw new Error("Браузер не поддерживает подходящий формат записи WebM.");
-      const recorder = new MediaRecorder(stream, { mimeType });
+      recorder = new MediaRecorder(stream, { mimeType });
       recorderRef.current = recorder;
       chunksRef.current = [];
       recorder.ondataavailable = event => { if (event.data.size) chunksRef.current.push(event.data); };
-      recorder.onstop = () => {
-        stream.getTracks().forEach(track => track.stop());
-        const blob = new Blob(chunksRef.current, { type: mimeType });
-        const savedUrl = URL.createObjectURL(blob);
-        setOutputUrl(savedUrl);
-        setRecording(false);
-        setMessage(`Фрагмент записан: ${clock(from)}–${clock(to)}. Можно скачать WebM.`);
-      };
+      recorder.onstop = () => finishRecording(recorder!);
       recorder.onerror = () => {
+        stream?.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
         setRecording(false);
-        setMessage("Ошибка записи. Проверьте, что источник разрешает захват воспроизводимого видео.");
+        setMessage("Ошибка записи. Источник мог запретить захват видео или звука.");
       };
       recorder.start(250);
       setRecording(true);
       setMessage(`Записываем выбранный фрагмент: ${clock(from)}–${clock(to)}.`);
       await video.play();
       stopTimerRef.current = window.setTimeout(() => {
-        if (recorder.state !== "inactive") recorder.stop();
+        if (recorder && recorder.state !== "inactive") recorder.stop();
         video.pause();
       }, (to - from) * 1000);
     } catch (error) {
+      if (recorder && recorder.state !== "inactive") recorder.stop();
+      else {
+        stream?.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+      }
       setRecording(false);
       setMessage(error instanceof Error ? error.message : "Не удалось записать фрагмент.");
     }
@@ -129,6 +165,7 @@ export default function PlayerPage() {
 
   function stopRecording() {
     if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
+    stopTimerRef.current = null;
     const recorder = recorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     videoRef.current?.pause();
@@ -154,7 +191,7 @@ export default function PlayerPage() {
           {file && <span style={{marginLeft:12,color:"#b9bac3",fontSize:13}}>{file.name}</span>}
         </section>
         <section style={{marginTop:18,background:"#191a20",border:"1px solid #2b2c35",borderRadius:16,padding:14}}>
-          <video ref={videoRef} src={objectUrl || remoteUrl || undefined} controls playsInline onLoadedMetadata={e=>{setDuration(e.currentTarget.duration || 0);setEnd(String(Math.min(30,Math.floor(e.currentTarget.duration || 30))));}} onTimeUpdate={e=>setCurrent(e.currentTarget.currentTime)} style={{width:"100%",maxHeight:500,background:"#080809",borderRadius:10}} />
+          <video ref={videoRef} crossOrigin="anonymous" src={objectUrl || remoteUrl || undefined} controls playsInline onLoadedMetadata={e=>{setDuration(e.currentTarget.duration || 0);setEnd(String(Math.min(30,Math.floor(e.currentTarget.duration || 30))));}} onTimeUpdate={e=>setCurrent(e.currentTarget.currentTime)} onError={()=>setMessage("Не удалось загрузить видео. Проверьте прямую MP4-ссылку, доступ и CORS.")} style={{width:"100%",maxHeight:500,background:"#080809",borderRadius:10}} />
           <div style={{display:"flex",justifyContent:"space-between",color:"#a4a5ad",fontSize:13,marginTop:8}}>
             <span>Позиция: {clock(current)}</span><span>Длительность: {duration ? clock(duration) : "—"}</span>
           </div>
